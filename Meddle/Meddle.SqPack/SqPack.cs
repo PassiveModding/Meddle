@@ -9,6 +9,8 @@ public class SqPack : IDisposable
     public IReadOnlyList<Repository> Repositories { get; private set; }
     public Dictionary<ulong, byte[]> RsfData = [];
 
+    public IEnumerable<string> Problems => Repositories.SelectMany(x => x.Problems);
+
     public SqPack(string path)
     {
         if (!Directory.Exists(path))

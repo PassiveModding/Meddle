@@ -10,6 +10,8 @@ public class Repository : IDisposable
     public string Version { get; }
     public int? ExpansionId { get; }
     public string Path { get; }
+    /// <summary>Categories skipped while opening the repository</summary>
+    public IReadOnlyList<string> Problems { get; }
     public ReadOnlyDictionary<(byte category, byte expansion, byte chunk), Category> Categories { get; private set; }
     
     public static string ParseVersion(DirectoryInfo info)
@@ -60,6 +62,7 @@ public class Repository : IDisposable
         Version = ParseVersion(new DirectoryInfo(path));
         ExpansionId = GetExpansionId(new DirectoryInfo(path));
         Path = path;
+        var problems = new List<string>();
 
         var allFiles = Directory.GetFiles(path);
         
@@ -77,7 +80,6 @@ public class Repository : IDisposable
                                     var match = keyRegex.Match(fileName);
                                     if (!match.Success)
                                     {
-                                        Global.Logger.LogDebug("File {FileName} does not match expected pattern", fileName);
                                         return string.Empty;
                                     }
 
@@ -96,13 +98,13 @@ public class Repository : IDisposable
 
             if (datFiles.Length == 0)
             {
-                Global.Logger.LogWarning("Could not find .dat files for category {SetId} in {Path}", setId, path);
+                problems.Add($"Category {setId} in {path} has no .dat files");
                 continue;
             }
             
             if (indexFile == null && index2File == null)
             {
-                Global.Logger.LogWarning("Could not find .index or .index2 file for category {SetId} in {Path}", setId, path);
+                problems.Add($"Category {setId} in {path} has no .index or .index2 file");
                 continue;
             }
             
@@ -116,6 +118,7 @@ public class Repository : IDisposable
             categories.Add((categoryId, expansionId, chunkId), cat);
         }
         
+        Problems = problems;
         Categories = new ReadOnlyDictionary<(byte category, byte expansion, byte chunk), Category>(categories);
     }
 
