@@ -2,7 +2,7 @@
 using System.Text.Json.Serialization;
 using Meddle.Formats.Constants;
 using Meddle.Formats.Helpers;
-using Meddle.SqPack;
+using Meddle.Logging;
 using Meddle.Utils.Export;
 using Microsoft.Extensions.Logging;
 using SharpGLTF.Geometry;
@@ -25,6 +25,7 @@ public static class ModelBuilder
         (GenderRace fromDeform, GenderRace toDeform, RaceDeformer deformer)? raceDeformer,
         MeshBuilderOptions? options = null)
     {
+        var logger = MeddleLog.GetLogger(typeof(ModelBuilder));
         var meshes = new List<MeshExport>();
 
         var modelPathName = Path.GetFileNameWithoutExtension(model.HandlePath.TrimHandlePath());
@@ -46,10 +47,10 @@ public static class ModelBuilder
             {
                 if (materials.Count != 0)
                 {
-                    Global.Logger.LogWarning("[{Path}] Mesh {MeshIdx} has invalid material index {MaterialIdx}",
-                                             model.HandlePath,
-                                             mesh.MeshIdx,
-                                             mesh.MaterialIdx);
+                    logger.LogWarning("[{Path}] Mesh {MeshIdx} has invalid material index {MaterialIdx}",
+                                      model.HandlePath,
+                                      mesh.MeshIdx,
+                                      mesh.MaterialIdx);
                     material = materials.FirstOrDefault(new MaterialBuilder($"{modelPathName}_{mesh.MeshIdx}_{mesh.MaterialIdx}_fallback"));
                 }
                 else
@@ -68,9 +69,6 @@ public static class ModelBuilder
             }
             else if (mesh.BoneTable != null && boneMap == null)
             {
-                // Global.Logger.LogWarning("[{Path}] Mesh {MeshIdx} has bone table but no bone map was provided",
-                //                          model.HandlePath,
-                //                          mesh.MeshIdx);
                 meshBuilder = new MeshBuilder(mesh, null, material, raceDeformer, options);
             }
             else
@@ -78,17 +76,17 @@ public static class ModelBuilder
                 meshBuilder = new MeshBuilder(mesh, null, material, raceDeformer, options);
             }
 
-            Global.Logger.LogDebug("[{Path}] Building mesh {MeshIdx}\n{Mesh}",
-                                   model.HandlePath,
-                                   mesh.MeshIdx,
-                                   JsonSerializer.Serialize(new
-                                   {
-                                       Material = material.Name,
-                                       GeometryType = meshBuilder.GeometryT.Name,
-                                       MaterialType = meshBuilder.MaterialT.Name,
-                                       SkinningType = meshBuilder.SkinningT.Name,
-                                       Vertex = (Vertex?)(mesh.Vertices.Count == 0 ? null : mesh.Vertices[0]),
-                                   }, SerializerOptions));
+            logger.LogDebug("[{Path}] Building mesh {MeshIdx}\n{Mesh}",
+                            model.HandlePath,
+                            mesh.MeshIdx,
+                            JsonSerializer.Serialize(new
+                            {
+                                Material = material.Name,
+                                GeometryType = meshBuilder.GeometryT.Name,
+                                MaterialType = meshBuilder.MaterialT.Name,
+                                SkinningType = meshBuilder.SkinningT.Name,
+                                Vertex = (Vertex?)(mesh.Vertices.Count == 0 ? null : mesh.Vertices[0]),
+                            }, SerializerOptions));
             
             if (mesh.SubMeshes.Count == 0)
             {

@@ -1,7 +1,7 @@
 ﻿using System.Numerics;
 using Meddle.Formats;
 using Meddle.Formats.Files.MdlFile;
-using Meddle.SqPack;
+using Meddle.Logging;
 using Microsoft.Extensions.Logging;
 
 namespace Meddle.Utils.Export;
@@ -184,21 +184,21 @@ public unsafe struct Vertex
                 vertex.Position = ReadVector3(buf, (VertexType)element.Type);
                 if (element.UsageIndex > 0)
                 {
-                    Global.Logger.LogDebug($"Vertex usage {element.Usage} with index {element.UsageIndex} is not supported for Position, only index 0 is valid.");
+                    MeddleLog.GetLogger<Vertex>().LogDebug("Vertex usage {Usage} index {UsageIndex} is not supported for $1, only index 0 is valid", element.Usage, element.UsageIndex);
                 }
                 break;
             case VertexUsage.BlendWeights:
                 vertex.BlendWeights = ReadFloatArray(buf, (VertexType)element.Type);
                 if (element.UsageIndex > 0)
                 {
-                    Global.Logger.LogDebug($"Vertex usage {element.Usage} with index {element.UsageIndex} is not supported for BlendWeights, only index 0 is valid.");
+                    MeddleLog.GetLogger<Vertex>().LogDebug("Vertex usage {Usage} index {UsageIndex} is not supported for $1, only index 0 is valid", element.Usage, element.UsageIndex);
                 }
                 break;
             case VertexUsage.BlendIndices:
                 vertex.BlendIndices = ReadByteArray(buf, (VertexType)element.Type);
                 if (element.UsageIndex > 0)
                 {
-                    Global.Logger.LogDebug($"Vertex usage {element.Usage} with index {element.UsageIndex} is not supported for BlendIndices, only index 0 is valid.");
+                    MeddleLog.GetLogger<Vertex>().LogDebug("Vertex usage {Usage} index {UsageIndex} is not supported for $1, only index 0 is valid", element.Usage, element.UsageIndex);
                 }
                 break;
             case VertexUsage.Normal:

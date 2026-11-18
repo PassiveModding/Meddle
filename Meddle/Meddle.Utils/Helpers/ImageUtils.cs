@@ -1,5 +1,5 @@
 ﻿using Meddle.Formats.Files;
-using Meddle.SqPack;
+using Meddle.Logging;
 using Meddle.Utils.Export;
 using Microsoft.Extensions.Logging;
 using OtterTex;
@@ -171,8 +171,8 @@ public static class ImageUtils
                     var dest = new Span<byte>(data, si.Pixels.Length);
                     if (trimOversized && source.Length > dest.Length)
                     {
-                        Global.Logger.LogDebug("Data too large for scratch image. {Length} > {Length2} {Width}x{Height} {Format}. Trimmed to fit.",
-                                               source.Length, dest.Length, meta.Width, meta.Height, meta.Format);
+                        MeddleLog.GetLogger(typeof(ImageUtils)).LogDebug("Data too large for scratch image. {Length} > {Length2} {Width}x{Height} {Format}. Trimmed to fit.",
+                                                                         source.Length, dest.Length, meta.Width, meta.Height, meta.Format);
                         source = source[..dest.Length];
                     }
 

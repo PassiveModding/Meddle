@@ -68,8 +68,13 @@
       "meddle.formats": {
         "type": "Project",
         "dependencies": {
-          "Meddle.SqPack": "[1.0.0, )",
-          "SkiaSharp": "[3.119.0, )"
+          "Meddle.SqPack": "[1.0.0, )"
+        }
+      },
+      "meddle.logging": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.1, )"
         }
       },
       "meddle.sqpack": {

@@ -398,6 +398,12 @@
           "Meddle.SqPack": "[1.0.0, )"
         }
       },
+      "meddle.logging": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.1, )"
+        }
+      },
       "meddle.sqpack": {
         "type": "Project",
         "dependencies": {
@@ -408,6 +414,7 @@
         "type": "Project",
         "dependencies": {
           "Meddle.Formats": "[1.0.0, )",
+          "Meddle.Logging": "[1.0.0, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.1, )",
           "SharpGLTF.Core": "[1.0.5, )",
           "SharpGLTF.Toolkit": "[1.0.5, )",
