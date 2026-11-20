@@ -1,7 +1,7 @@
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Meddle.Logging;
 using Meddle.Plugin.Services;
-using Meddle.SqPack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -26,7 +26,6 @@ public sealed class Plugin : IDalamudPlugin
         var dLogger = service.GetLog() ?? throw new InvalidOperationException("Service log is null");
         pluginLog = new PluginSerilogWrapper(dLogger.Logger);
         pluginLog.LogDebug("Meddle Plugin initializing...");
-        Global.Logger = pluginLog;
         
         try
         {
@@ -67,10 +66,14 @@ public sealed class Plugin : IDalamudPlugin
             Logger = app.Services.GetRequiredService<ILogger<Plugin>>();
             NotificationManager = app.Services.GetRequiredService<INotificationManager>();
             PathService = app.Services.GetRequiredService<PathService>();
-            Global.Logger = app.Services.GetRequiredService<ILogger<Global>>();
+            MeddleLog.Use(app.Services.GetRequiredService<ILoggerFactory>());
             NativeDll.Initialize(app.Services.GetRequiredService<IDalamudPluginInterface>().AssemblyLocation.DirectoryName);
             var pack = app.Services.GetRequiredService<SqPack.SqPack>();
             pack.RsfData = config.RsfConfig.GetRsfData();
+            foreach (var problem in pack.Problems)
+            {
+                Logger.LogWarning("SqPack: {Problem}", problem);
+            }
             app.Services.GetRequiredService<RsfWatcher>();
 
             app.Start();
@@ -86,6 +89,8 @@ public sealed class Plugin : IDalamudPlugin
     {
         app?.StopAsync();
         app?.WaitForShutdown();
+        // a disposed host factory throws on CreateLogger, so detach before it goes
+        MeddleLog.Use(NullLoggerFactory.Instance);
         app?.Dispose();
         pluginLog.LogDebug("Plugin disposed");
     }

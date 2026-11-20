@@ -162,7 +162,6 @@ public class SqPack : IDisposable
             else
             {
                 throw new Exception($"Retrieved Empty type file ({descriptor.Path ?? "??"}) but no Rsf data found for its hash {descriptor.Hash}");
-                //Global.Logger.LogWarning("Retrieved Empty type file ({path}) but no Rsf data found for its hash {hash}", descriptor.Path ?? "??", descriptor.Hash);
             }
         }
     }
