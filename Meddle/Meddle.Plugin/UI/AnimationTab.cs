@@ -125,11 +125,14 @@ public class AnimationTab : ITab
                         {
                             if (!result) return;
                             var settings = new AnimationExportSettings(path);
-                            animationExportService.ExportAnimation(frames, settings, CancellationToken.None);
-                            if (includeRawDump)
+                            ExportLogSession.Run(path, null, [$"Frames: {frames.Count}"], CancellationToken.None, () =>
                             {
-                                animationExportService.ExportRawDump(frames, settings, CancellationToken.None);
-                            }
+                                animationExportService.ExportAnimation(frames, settings, CancellationToken.None);
+                                if (includeRawDump)
+                                {
+                                    animationExportService.ExportRawDump(frames, settings, CancellationToken.None);
+                                }
+                            });
                             ExportUtil.OpenExportFolderInExplorer(path, config, CancellationToken.None);
                         }, config.ExportDirectory);
                         drawExportSettingsCallback = null;
