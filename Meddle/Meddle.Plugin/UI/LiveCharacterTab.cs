@@ -343,9 +343,9 @@ public unsafe class LiveCharacterTab : ITab
                                                     ExportLogSession.Run(path, exportConfig, context, cancelToken.Token, () =>
                                                     {
                                                         Directory.CreateDirectory(path);
-                                                        var characterBlob = JsonSerializer.Serialize(characterInfo, MaterialComposer.JsonOptions);
+                                                        var characterBlob = JsonSerializer.Serialize(characterInfo, ExportContext.JsonOptions);
                                                         File.WriteAllText(Path.Combine(path, $"{name}_blob.json"), characterBlob);
-                                                        var composer = composerFactory.CreateCharacterComposer(path, exportConfig, cancelToken.Token);
+                                                        var ctx = composerFactory.CreateContext(path, exportConfig, cancelToken.Token);
                                                         var scene = new SceneBuilder();
                                                         var characterRoot = new NodeBuilder($"Character-{name}");
                                                         scene.AddNode(characterRoot);
@@ -353,7 +353,7 @@ public unsafe class LiveCharacterTab : ITab
                                                         {
                                                             Progress = new ExportProgress(characterInfo.Models.Count, "Character")
                                                         };
-                                                        composer.Compose(characterInfo, scene, characterRoot, progress.Progress);
+                                                        CharacterComposeUtil.Compose(ctx, characterInfo, scene, characterRoot, progress.Progress);
                                                         var modelRoot = scene.ToGltf2();
                                                         ExportUtil.SaveAsType(modelRoot, exportConfig.ExportType, path, name);
                                                     });

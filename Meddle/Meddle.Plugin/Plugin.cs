@@ -14,7 +14,6 @@ public sealed class Plugin : IDalamudPlugin
 {
     private readonly IHost? app;
     private readonly ILogger pluginLog;
-    public static ILogger<Plugin> Logger { get; private set; } = NullLogger<Plugin>.Instance;
     public static INotificationManager NotificationManager { get; private set; } = null!;
     public static PathService PathService { get; private set; } = null!;
 
@@ -63,7 +62,6 @@ public sealed class Plugin : IDalamudPlugin
             });
 
             app = host.Build();
-            Logger = app.Services.GetRequiredService<ILogger<Plugin>>();
             NotificationManager = app.Services.GetRequiredService<INotificationManager>();
             PathService = app.Services.GetRequiredService<PathService>();
             MeddleLog.Use(app.Services.GetRequiredService<ILoggerFactory>());
@@ -72,7 +70,7 @@ public sealed class Plugin : IDalamudPlugin
             pack.RsfData = config.RsfConfig.GetRsfData();
             foreach (var problem in pack.Problems)
             {
-                Logger.LogWarning("SqPack: {Problem}", problem);
+                MeddleLog.GetLogger<Plugin>().LogWarning("SqPack: {Problem}", problem);
             }
             app.Services.GetRequiredService<RsfWatcher>();
 

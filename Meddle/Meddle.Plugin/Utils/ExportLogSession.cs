@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using Meddle.Logging;
 using Meddle.Plugin.Models.Layout;
 using Microsoft.Extensions.Logging;
 
@@ -42,7 +43,7 @@ public sealed class ExportLogSession : IDisposable
         }
         catch (Exception e)
         {
-            Plugin.Logger.LogWarning(e, "Failed to create export log in {Path}", outDir);
+            MeddleLog.GetLogger<ExportLogSession>().LogWarning(e, "Failed to create export log in {Path}", outDir);
             return null;
         }
     }

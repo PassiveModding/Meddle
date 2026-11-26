@@ -1,29 +1,23 @@
 ﻿using Meddle.Plugin.Models.Composer;
+using Microsoft.Extensions.Logging;
 
 namespace Meddle.Plugin.Services;
 
 public class ComposerFactory : IService
 {
     private readonly SqPack.SqPack pack;
+    private readonly ILoggerFactory loggerFactory;
 
-    public ComposerFactory(SqPack.SqPack pack)
+    public ComposerFactory(SqPack.SqPack pack, ILoggerFactory loggerFactory)
     {
         this.pack = pack;
+        this.loggerFactory = loggerFactory;
     }
-    
-    public InstanceComposer CreateComposer(string outDir,
-                                           Configuration.ExportConfiguration exportConfig,
-                                           CancellationToken cancellationToken = default)
-    {
-        return new InstanceComposer(pack, exportConfig,
-                                    outDir, cancellationToken);
 
-    }
-    
-    public CharacterComposer CreateCharacterComposer(string outDir,
-                                                     Configuration.ExportConfiguration exportConfig,
-                                                     CancellationToken cancellationToken = default)
+    public ExportContext CreateContext(string outDir,
+                                       Configuration.ExportConfiguration exportConfig,
+                                       CancellationToken cancellationToken = default)
     {
-        return new CharacterComposer(pack, exportConfig, outDir, cancellationToken);
+        return ExportContext.Create(pack, exportConfig, outDir, cancellationToken, loggerFactory);
     }
 }

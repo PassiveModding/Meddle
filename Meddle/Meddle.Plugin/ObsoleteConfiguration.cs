@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Meddle.Logging;
 using Meddle.Plugin.Models;
 using Meddle.Plugin.Models.Layout;
 using Meddle.Plugin.UI.Layout;
@@ -35,10 +36,11 @@ public partial class Configuration
     
     public void Migrate()
     {
+        var logger = MeddleLog.GetLogger<Configuration>();
 #pragma warning disable CS0618 // Type or member is obsolete
         if (Version == 1)
         {
-            Plugin.Logger.LogInformation("Migrating configuration from version 1 to 2");
+            logger.LogInformation("Migrating configuration from version 1 to 2");
             if (DisableAutomaticUiHide == false)
             {
                 DisableAutomaticUiHide = true;
@@ -55,7 +57,7 @@ public partial class Configuration
         
         if (Version == 2)
         {
-            Plugin.Logger.LogInformation("Migrating configuration from version 2 to 3");
+            logger.LogInformation("Migrating configuration from version 2 to 3");
             
             LayoutConfig.DrawTypes = LayoutWindow.DefaultDrawTypes;
             
@@ -65,7 +67,7 @@ public partial class Configuration
 
         if (Version == 3)
         {
-            Plugin.Logger.LogInformation("Migrating configuration from version 3 to 4");
+            logger.LogInformation("Migrating configuration from version 3 to 4");
             LayoutConfig.WorldDotColor = WorldDotColor;
             LayoutConfig.WorldCutoffDistance = WorldCutoffDistance;
             LayoutConfig.DrawTypes |= ParsedInstanceType.Decal | ParsedInstanceType.EnvLighting;
@@ -76,7 +78,7 @@ public partial class Configuration
 
         if (Version == 4)
         {
-            Plugin.Logger.LogInformation("Migrating configuration from version 4 to 5");
+            logger.LogInformation("Migrating configuration from version 4 to 5");
             if (ExportDirectory == OldDefaultExportDirectory)
             {
                 ExportDirectory = DefaultExportDirectory;

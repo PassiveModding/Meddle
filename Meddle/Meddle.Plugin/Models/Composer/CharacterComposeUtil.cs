@@ -12,50 +12,35 @@ using SharpGLTF.Materials;
 using SharpGLTF.Scenes;
 
 namespace Meddle.Plugin.Models.Composer;
-public class CharacterComposer
+public static class CharacterComposeUtil
 {
     public record SkinningContext(List<BoneNodeBuilder> Bones, BoneNodeBuilder? RootBone, Matrix4x4 Transform);
-    private sealed record ComposeContext(SceneBuilder Scene, NodeBuilder Root, Matrix4x4 InstanceWorldTransform);
+    private sealed record SceneTarget(SceneBuilder Scene, NodeBuilder Root, Matrix4x4 InstanceWorldTransform, AttachCounter Attaches);
+
+    private sealed class AttachCounter
+    {
+        private int value;
+
+        public int Next() => Interlocked.Increment(ref value);
+    }
     private readonly record struct AttachContext(ParsedCharacterInfo Owner, List<BoneNodeBuilder> OwnerBones, ParsedAttach Attach);
 
-    private readonly ComposerCache composerCache;
-    private readonly Configuration.ExportConfiguration exportConfig;
-    private readonly CancellationToken cancellationToken;
-    private readonly Dictionary<ParsedCharacterInfo, Dictionary<string, MaterialBuilder>> materialCache = new();
-
-    public CharacterComposer(ComposerCache composerCache, Configuration.ExportConfiguration exportConfig, CancellationToken cancellationToken)
-    {
-        this.composerCache = composerCache;
-        this.exportConfig = exportConfig;
-        this.cancellationToken = cancellationToken;
-    }
-    
-    public CharacterComposer(SqPack.SqPack pack, Configuration.ExportConfiguration exportConfig, string outDir, CancellationToken cancellationToken)
-    {
-        this.exportConfig = exportConfig;
-        this.cancellationToken = cancellationToken;
-        Directory.CreateDirectory(outDir);
-        var cacheDir = Path.Combine(outDir, "cache");
-        Directory.CreateDirectory(cacheDir);
-        composerCache = new ComposerCache(pack, cacheDir, exportConfig);
-    }
-    
-    private void HandleModel(ParsedCharacterInfo characterInfo, ParsedModelInfo m, SceneBuilder scene, SkinningContext skinningContext)
+    private static void HandleModel(ExportContext ctx, ParsedCharacterInfo characterInfo, ParsedModelInfo m, SceneBuilder scene, SkinningContext skinningContext)
     {
         if (m.Path.GamePath.Contains("b0003_top"))
         {
-            Plugin.Logger.LogDebug("Skipping model {ModelPath}", m.Path.GamePath);
+            ctx.Logger.LogDebug("Skipping model {ModelPath}", m.Path.GamePath);
             return;
         }
         
-        if (!m.Enabled && exportConfig.ApplyVisibilityFlags)
+        if (!m.Enabled && ctx.Config.ApplyVisibilityFlags)
         {
-            Plugin.Logger.LogDebug("Skipping disabled model {ModelPath}", m.Path.GamePath);
+            ctx.Logger.LogDebug("Skipping disabled model {ModelPath}", m.Path.GamePath);
             return;
         }
         
-        var mdlFile = composerCache.GetMdlFile(m.Path.FullPath);
-        Plugin.Logger.LogInformation("Loaded model {modelPath}", m.Path.FullPath);
+        var mdlFile = ctx.Assets.GetMdlFile(m.Path.FullPath);
+        ctx.Logger.LogInformation("Loaded model {ModelPath}", m.Path.FullPath);
         var materialBuilders = new MaterialBuilder[m.Materials.Length];
         for (int i = 0; i < m.Materials.Length; i++)
         {
@@ -68,41 +53,28 @@ public class CharacterComposer
             
             try
             {
-                if (!materialCache.TryGetValue(characterInfo, out var characterCache))
-                {
-                    characterCache = new Dictionary<string, MaterialBuilder>();
-                    materialCache[characterInfo] = characterCache;
-                }
-                
-                if (characterCache.TryGetValue(materialInfo.GetHash(), out var cachedBuilder))
-                {
-                    materialBuilders[i] = cachedBuilder;
-                }
-                else
-                {
-                    materialBuilders[i] = composerCache.ComposeMaterial(materialInfo.Path.FullPath,
-                                                                        materialInfo: materialInfo,
-                                                                        characterInfo: characterInfo);
-                }
+                materialBuilders[i] = MaterialComposeUtil.ComposeMaterial(ctx, materialInfo.Path.FullPath,
+                                                                         materialInfo: materialInfo,
+                                                                         characterInfo: characterInfo);
             }
             catch (Exception e)
             {
-                Plugin.Logger.LogError(e, "Failed to load material\n{Message}\n{MaterialInfo}", e.Message, 
-                                        JsonSerializer.Serialize(m.Materials[i], 
-                                            MaterialComposer.JsonOptions));
+                ctx.Logger.LogError(e, "Failed to load material\n{Message}\n{MaterialInfo}", e.Message,
+                                    JsonSerializer.Serialize(m.Materials[i],
+                                        ExportContext.JsonOptions));
                 materialBuilders[i] = new MaterialBuilder("error");
             }
         }
 
         var model = new Model(m.Path.GamePath, mdlFile, m.ShapeAttributeGroup);
-        EnsureBonesExist(model, skinningContext.Bones, skinningContext.RootBone);
+        EnsureBonesExist(ctx, model, skinningContext.Bones, skinningContext.RootBone);
         (GenderRace from, GenderRace to, RaceDeformer deformer)? deform = null;
-        if (exportConfig.UseDeformer)
+        if (ctx.Config.UseDeformer)
         {
             if (m.Deformer != null)
             {
                 // custom pbd may exist
-                var pbdFile = composerCache.GetPbdFile(m.Deformer.Value.PbdPath);
+                var pbdFile = ctx.Assets.GetPbdFile(m.Deformer.Value.PbdPath);
                 if (pbdFile == null)
                 {
                     throw new InvalidOperationException($"Failed to get deformer pbd {m.Deformer.Value.PbdPath} returned null");
@@ -111,14 +83,14 @@ public class CharacterComposer
                 deform = ((GenderRace)m.Deformer.Value.DeformerId,
                              (GenderRace)m.Deformer.Value.RaceSexId,
                              new RaceDeformer(pbdFile, skinningContext.Bones));
-                Plugin.Logger.LogDebug("Using deformer pbd {Path}", m.Deformer.Value.PbdPath);
+                ctx.Logger.LogDebug("Using deformer pbd {Path}", m.Deformer.Value.PbdPath);
             }
             else
             {
                 var parsed = RaceDeformer.ParseRaceCode(m.Path.GamePath);
                 if (Enum.IsDefined(parsed))
                 {
-                    deform = (parsed, characterInfo.GenderRace, new RaceDeformer(composerCache.GetDefaultPbdFile(), skinningContext.Bones));
+                    deform = (parsed, characterInfo.GenderRace, new RaceDeformer(ctx.Assets.GetDefaultPbdFile(), skinningContext.Bones));
                 }
                 else
                 {
@@ -128,7 +100,7 @@ public class CharacterComposer
         }
 
         var enabledAttributes = Model.GetEnabledValues(model.EnabledAttributeMask, model.AttributeMasks).ToArray();
-        var meshes = ModelBuilder.BuildMeshes(model, materialBuilders, skinningContext.Bones, deform, exportConfig.CreateMeshBuilderOptions());
+        var meshes = ModelBuilder.BuildMeshes(model, materialBuilders, skinningContext.Bones, deform, ctx.Config.CreateMeshBuilderOptions());
         foreach (var meshExport in meshes)
         {
             var extrasDict = new Dictionary<string, string>
@@ -173,7 +145,7 @@ public class CharacterComposer
             }
             else
             {
-                meshExport.Mesh.Extras = JsonNode.Parse(JsonSerializer.Serialize(extrasDict, MaterialComposer.JsonOptions));
+                meshExport.Mesh.Extras = JsonNode.Parse(JsonSerializer.Serialize(extrasDict, ExportContext.JsonOptions));
             }
             
             InstanceBuilder instance;
@@ -197,7 +169,7 @@ public class CharacterComposer
                 instance.Content.UseMorphing().SetValue(shapes.Select(x => x.Item2 ? 1f : 0).ToArray());
             }
             
-            if (meshExport.Submesh != null && exportConfig.ApplyVisibilityFlags)
+            if (meshExport.Submesh != null && ctx.Config.ApplyVisibilityFlags)
             {
                 // Remove subMeshes that are not enabled
                 if (!meshExport.Submesh.Attributes.All(x => enabledAttributes.Contains(x)))
@@ -208,24 +180,17 @@ public class CharacterComposer
         }
     }
     
-    private int attachSuffix;
-    private readonly object attachLock = new();
-
-    private bool HandleAttach(ComposeContext ctx, AttachContext attachData, BoneNodeBuilder rootBone, ref Matrix4x4 transform)
+    private static bool HandleAttach(ExportContext ctx, SceneTarget target, AttachContext attachData, BoneNodeBuilder rootBone, ref Matrix4x4 transform)
     {
         bool rootParented;
         var attach = attachData.Attach;
         if (rootBone == null) throw new InvalidOperationException("Root bone not found");
         var attachName = attachData.Owner.Skeleton.PartialSkeletons[attach.PartialSkeletonIdx]
                                    .HkSkeleton!.BoneNames[(int)attach.BoneIdx];
-        Plugin.Logger.LogInformation("Attaching {AttachName} to {RootBone}", attachName, rootBone.BoneName);
-        if (!exportConfig.ExportAttachesAsSeparateObjects)
+        ctx.Logger.LogInformation("Attaching {AttachName} to {RootBone}", attachName, rootBone.BoneName);
+        if (!ctx.Config.ExportAttachesAsSeparateObjects)
         {
-            lock (attachLock)
-            {
-                Interlocked.Increment(ref attachSuffix);
-                rootBone.SetSuffixRecursively(attachSuffix);
-            }
+            rootBone.SetSuffixRecursively(target.Attaches.Next());
         }
 
         if (attach.OffsetTransform is { } ct)
@@ -243,17 +208,17 @@ public class CharacterComposer
 
         var attachPointBone = attachData.OwnerBones.FirstOrDefault(
                 x => x.BoneName.Equals(attachName, StringComparison.Ordinal));
-        if (exportConfig.ExportAttachesAsSeparateObjects)
+        if (ctx.Config.ExportAttachesAsSeparateObjects)
         {
-            var attachRoot = new NodeBuilder($"Attach-{ctx.Root.Name}-{attachName}");
-            attachRoot.LocalMatrix = SkeletonUtils.ComputeBoneWorldMatrix(attachPointBone, attachData.Owner.Skeleton, ctx.InstanceWorldTransform, ctx.Root);
-            ctx.Scene.AddNode(attachRoot);
+            var attachRoot = new NodeBuilder($"Attach-{target.Root.Name}-{attachName}");
+            attachRoot.LocalMatrix = SkeletonUtils.ComputeBoneWorldMatrix(attachPointBone, attachData.Owner.Skeleton, target.InstanceWorldTransform, target.Root);
+            target.Scene.AddNode(attachRoot);
             attachRoot.AddNode(rootBone);
             rootParented = true;
         }
         else if (attachPointBone == null)
         {
-            ctx.Scene.AddNode(rootBone);
+            target.Scene.AddNode(rootBone);
             rootParented = true;
         }
         else
@@ -272,8 +237,9 @@ public class CharacterComposer
         return rootParented;
     }
 
-    private bool HandleRootAttach(
-        ComposeContext ctx,
+    private static bool HandleRootAttach(
+        ExportContext ctx,
+        SceneTarget target,
         ParsedCharacterInfo characterInfo,
         ref BoneNodeBuilder rootBone,
         ref Matrix4x4 transform,
@@ -283,17 +249,17 @@ public class CharacterComposer
         var rootAttach = characterInfo.Attaches.FirstOrDefault(x => x.Attach.ExecuteType == 0);
         if (rootAttach == null)
         {
-            Plugin.Logger.LogWarning("Root attach not found");
+            ctx.Logger.LogWarning("Root attach not found");
         }
         else
         {
-            Plugin.Logger.LogWarning("Root attach found");
+            ctx.Logger.LogDebug("Root attach found");
             // handle root first, then attach this to the root
             var rootAttachProgress = new ExportProgress(rootAttach.Models.Count, "Root attach");
             rootProgress.Children.Add(rootAttachProgress);
             try
             {
-                var rootAttachData = ComposeCharacterInfo(ctx, rootAttach, null, rootAttachProgress);
+                var rootAttachData = ComposeCharacterInfo(ctx, target, rootAttach, null, rootAttachProgress);
                 if (rootAttachData != null)
                 {
                     var attachName = rootAttach.Skeleton.PartialSkeletons[characterInfo.Attach.PartialSkeletonIdx]
@@ -301,11 +267,7 @@ public class CharacterComposer
                                                .BoneNames[(int)characterInfo.Attach.BoneIdx];
                     if (rootBone == null) throw new InvalidOperationException("Root bone not found");
                     var attachRoot = rootAttachData.Value.root;
-                    lock (attachLock)
-                    {
-                        Interlocked.Increment(ref attachSuffix);
-                        attachRoot.SetSuffixRecursively(attachSuffix);
-                    }
+                    attachRoot.SetSuffixRecursively(target.Attaches.Next());
 
                     if (rootAttach.Attach.OffsetTransform is { } ct)
                     {
@@ -323,19 +285,19 @@ public class CharacterComposer
                     var attachPointBone =
                         rootAttachData.Value.bones.FirstOrDefault(
                             x => x.BoneName.Equals(attachName, StringComparison.Ordinal));
-                    if (exportConfig.ExportAttachesAsSeparateObjects)
+                    if (ctx.Config.ExportAttachesAsSeparateObjects)
                     {
-                        var ownerName = ctx.Root.Name;
-                        ctx.Root.Name = $"Mount_{ownerName}";
+                        var ownerName = target.Root.Name;
+                        target.Root.Name = $"Mount_{ownerName}";
                         var mountedRoot = new NodeBuilder($"Attach-{attachName}-{ownerName}");
-                        mountedRoot.LocalMatrix = SkeletonUtils.ComputeBoneWorldMatrix(attachPointBone, rootAttach.Skeleton, ctx.InstanceWorldTransform, ctx.Root);
-                        ctx.Scene.AddNode(mountedRoot);
+                        mountedRoot.LocalMatrix = SkeletonUtils.ComputeBoneWorldMatrix(attachPointBone, rootAttach.Skeleton, target.InstanceWorldTransform, target.Root);
+                        target.Scene.AddNode(mountedRoot);
                         mountedRoot.AddNode(rootBone);
                         rootParented = true;
                     }
                     else if (attachPointBone == null)
                     {
-                        ctx.Scene.AddNode(rootBone);
+                        target.Scene.AddNode(rootBone);
                         rootParented = true;
                     }
                     else
@@ -363,27 +325,28 @@ public class CharacterComposer
         return rootParented;
     }
     
-    public (List<BoneNodeBuilder> bones, BoneNodeBuilder root)? Compose(ParsedCharacterInfo characterInfo, SceneBuilder scene, NodeBuilder root, ExportProgress progress, Matrix4x4? instanceWorldTransform = null)
+    public static (List<BoneNodeBuilder> bones, BoneNodeBuilder root)? Compose(ExportContext ctx, ParsedCharacterInfo characterInfo, SceneBuilder scene, NodeBuilder root, ExportProgress progress, Matrix4x4? instanceWorldTransform = null)
     {
+        ctx = ctx.WithLogger(typeof(CharacterComposeUtil));
         var worldTransform = instanceWorldTransform ?? Matrix4x4.Identity;
-        composerCache.SaveArrayTextures();
+        ctx.Assets.SaveArrayTextures();
         root.Extras = JsonNode.Parse(JsonSerializer.Serialize(new Dictionary<string, string>
         {
             {"raceCode", ((int)characterInfo.GenderRace).ToString()},
             {"raceCodeName", characterInfo.GenderRace.ToString() },
             { "nodeType", "CharacterRoot" }
         }));
-        var ctx = new ComposeContext(scene, root, worldTransform);
-        return ComposeCharacterInfo(ctx, characterInfo, null, progress);
+        var target = new SceneTarget(scene, root, worldTransform, new AttachCounter());
+        return ComposeCharacterInfo(ctx, target, characterInfo, null, progress);
     }
 
-    private (List<BoneNodeBuilder> bones, BoneNodeBuilder root)? ComposeCharacterInfo(ComposeContext ctx, ParsedCharacterInfo characterInfo, AttachContext? attachData, ExportProgress rootProgress)
+    private static (List<BoneNodeBuilder> bones, BoneNodeBuilder root)? ComposeCharacterInfo(ExportContext ctx, SceneTarget target, ParsedCharacterInfo characterInfo, AttachContext? attachData, ExportProgress rootProgress)
     {
         foreach (var partialSkeleton in characterInfo.Skeleton.PartialSkeletons)
         {
             if (partialSkeleton.HandlePath != null)
             {
-                composerCache.CacheSklb(partialSkeleton.HandlePath);
+                ctx.Assets.CacheSklb(partialSkeleton.HandlePath);
             }
         }
 
@@ -391,16 +354,16 @@ public class CharacterComposer
         BoneNodeBuilder? rootBone;
         try
         {
-            bones = SkeletonUtils.GetBoneMap(characterInfo.Skeleton, exportConfig.PoseMode, out rootBone);
+            bones = SkeletonUtils.GetBoneMap(characterInfo.Skeleton, ctx.Config.PoseMode, out rootBone);
             if (rootBone == null)
             {
-                Plugin.Logger.LogWarning("Root bone not found");
+                ctx.Logger.LogWarning("Root bone not found");
                 return null;
             }
         }
         catch (Exception e)
         {
-            Plugin.Logger.LogError(e, "Failed to get bone map");
+            ctx.Logger.LogError(e, "Failed to get bone map");
             return null;
         }
 
@@ -410,57 +373,57 @@ public class CharacterComposer
         {
             try
             {
-                if (HandleAttach(ctx, attachData.Value, rootBone, ref transform))
+                if (HandleAttach(ctx, target, attachData.Value, rootBone, ref transform))
                 {
                     rootParented = true;
                 }
             }
             catch (Exception e)
             {
-                Plugin.Logger.LogError(e, "Failed to handle attach {AttachData}", JsonSerializer.Serialize(new
+                ctx.Logger.LogError(e, "Failed to handle attach {AttachData}", JsonSerializer.Serialize(new
                 {
                     AttachData = attachData.Value.Attach,
                     Owner = attachData.Value.Owner
-                }, MaterialComposer.JsonOptions));
+                }, ExportContext.JsonOptions));
             }
         }
         else if (characterInfo.Attach.ExecuteType != 0)
         {
             try
             {
-                if (HandleRootAttach(ctx, characterInfo, ref rootBone, ref transform, rootProgress))
+                if (HandleRootAttach(ctx, target, characterInfo, ref rootBone, ref transform, rootProgress))
                 {
                     rootParented = true;
                 }
             }
             catch (Exception e)
             {
-                Plugin.Logger.LogError(e, "Failed to handle root attach {CharacterInfo}", JsonSerializer.Serialize(characterInfo, MaterialComposer.JsonOptions));
+                ctx.Logger.LogError(e, "Failed to handle root attach {CharacterInfo}", JsonSerializer.Serialize(characterInfo, ExportContext.JsonOptions));
             }
         }
 
         if (!rootParented)
         {
-            ctx.Root.AddNode(rootBone);
+            target.Root.AddNode(rootBone);
         }
 
         foreach (var t in characterInfo.Models)
         {
-            if (cancellationToken.IsCancellationRequested)
+            if (ctx.CancellationToken.IsCancellationRequested)
             {
-                Plugin.Logger.LogInformation("Export cancelled, stopping model processing");
+                ctx.Logger.LogInformation("Export cancelled, stopping model processing");
                 break;
             }
 
             try
             {
-                HandleModel(characterInfo, t,
-                            ctx.Scene,
+                HandleModel(ctx, characterInfo, t,
+                            target.Scene,
                             new SkinningContext(bones, rootBone, transform));
             }
             catch (Exception e)
             {
-                Plugin.Logger.LogError(e, "Failed to handle model\n{Message}\n{ModelInfo}", e.Message, JsonSerializer.Serialize(t, MaterialComposer.JsonOptions));
+                ctx.Logger.LogError(e, "Failed to handle model\n{Message}\n{ModelInfo}", e.Message, JsonSerializer.Serialize(t, ExportContext.JsonOptions));
             }
             
             rootProgress.IncrementProgress();
@@ -468,9 +431,9 @@ public class CharacterComposer
         
         foreach (var t in characterInfo.Attaches)
         {
-            if (cancellationToken.IsCancellationRequested)
+            if (ctx.CancellationToken.IsCancellationRequested)
             {
-                Plugin.Logger.LogInformation("Export cancelled, stopping attach processing");
+                ctx.Logger.LogInformation("Export cancelled, stopping attach processing");
                 break;
             }
             
@@ -480,11 +443,11 @@ public class CharacterComposer
                 if (t.Attach.ExecuteType == 0) continue;
                 attachProgress = new ExportProgress(t.Models.Count, "Attach Meshes");
                 rootProgress.Children.Add(attachProgress);
-                ComposeCharacterInfo(ctx, t, new AttachContext(characterInfo, bones, t.Attach), attachProgress);
+                ComposeCharacterInfo(ctx, target, t, new AttachContext(characterInfo, bones, t.Attach), attachProgress);
             }
             catch (Exception e)
             {
-                Plugin.Logger.LogError(e, "Failed to handle attach {Attach}", JsonSerializer.Serialize(t, MaterialComposer.JsonOptions));
+                ctx.Logger.LogError(e, "Failed to handle attach {Attach}", JsonSerializer.Serialize(t, ExportContext.JsonOptions));
             }
             finally
             {
@@ -498,7 +461,7 @@ public class CharacterComposer
         return (bones, rootBone);
     }
     
-    public static void EnsureBonesExist(Model model, List<BoneNodeBuilder> bones, BoneNodeBuilder? root)
+    public static void EnsureBonesExist(ExportContext ctx, Model model, List<BoneNodeBuilder> bones, BoneNodeBuilder? root)
     {
         foreach (var mesh in model.Meshes)
         {
@@ -521,9 +484,9 @@ public class CharacterComposer
                     var parent = FindLogicalParent(model, bone, bones) ?? root;
                     parent.AddNode(bone);
                     
-                    Plugin.Logger.LogWarning("Added bone {BoneName} to {ParentBone}\n" +
-                                              "NOTE: This may break posing in some cases, you may find better results " +
-                                              "deleting the bone after importing into editing software", boneName, parent.BoneName);
+                    ctx.Logger.LogWarning("Added bone {BoneName} to {ParentBone}\n" +
+                                          "NOTE: This may break posing in some cases, you may find better results " +
+                                          "deleting the bone after importing into editing software", boneName, parent.BoneName);
                     bones.Add(bone);
                 }
             }

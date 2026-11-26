@@ -7,6 +7,7 @@ using Dalamud.Plugin.Services;
 using Meddle.Formats.Files;
 using Meddle.Formats.Helpers;
 using Meddle.Plugin.Models;
+using Meddle.Plugin.Models.Composer;
 using Meddle.Plugin.Models.Layout;
 using Meddle.Plugin.Services;
 using Meddle.Plugin.UI.Layout;
@@ -101,10 +102,8 @@ public class FileExportDebugTab : ITab
                                                 if (!result) return;
                                                 exportTask = Task.Run(() =>
                                                 {
-                                                    var composer = composerFactory.CreateComposer(exportPath,
-                                                                                                  configClone,
-                                                                                                  cancellationTokenSource.Token);
-                                                    composer.Compose([stubInstance], new ProgressWrapper());
+                                                    var ctx = composerFactory.CreateContext(exportPath, configClone, cancellationTokenSource.Token);
+                                                    InstanceComposeUtil.Compose(ctx, [stubInstance], new ProgressWrapper());
                                                     ExportUtil.OpenExportFolderInExplorer(exportPath, config, cancellationTokenSource.Token);
                                                 }, cancellationTokenSource.Token);
                                             }, config.ExportDirectory);
