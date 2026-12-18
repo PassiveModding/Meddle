@@ -30,5 +30,6 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Meddle.Formats\Meddle.Formats.csproj" />
+        <ProjectReference Include="..\Meddle.Logging\Meddle.Logging.csproj" />
     </ItemGroup>
 </Project>

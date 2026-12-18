@@ -502,7 +502,7 @@ public class ParsedMaterialInfo(string path, string pathFromModel, string shpk, 
         hash.Append($"Stain1: {Stain1?.RowId}");
         if (ColorTableBlob != null)
         {
-            hash.Append($"ColorTable: {JsonSerializer.Serialize(ColorTableBlob, MaterialComposer.JsonOptions)}");
+            hash.Append($"ColorTable: {JsonSerializer.Serialize(ColorTableBlob, ExportContext.JsonOptions)}");
         }
 
         return hash.ToString();

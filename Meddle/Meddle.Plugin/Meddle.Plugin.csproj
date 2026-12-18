@@ -19,6 +19,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="..\Meddle.Logging\Meddle.Logging.csproj"/>
         <ProjectReference Include="..\Meddle.Utils\Meddle.Utils.csproj"/>
     </ItemGroup>
 

@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meddle.Formats.Constants;
 using Meddle.Formats.Files;
-using Meddle.SqPack;
+using Meddle.Logging;
 using Meddle.Utils.Export;
 using Microsoft.Extensions.Logging;
 using SharpGLTF.Geometry;
@@ -21,6 +21,7 @@ public record MeshBuilderOptions
 
 public class MeshBuilder
 {
+    private readonly ILogger logger = MeddleLog.GetLogger<MeshBuilder>();
     private Mesh Mesh { get; }
     private IReadOnlyList<BoneNodeBuilder>? BoneMap { get; }
     private MaterialBuilder MaterialBuilder { get; }
@@ -206,7 +207,7 @@ public class MeshBuilder
                     
                     if (!indexMapping.TryGetValue(baseIdx, out var gltfIndex))
                     {
-                        Global.Logger.LogDebug("Shape {ShapeName} mapping targets index {BaseIdx} which is not in the index mapping", shape.Name, baseIdx);
+                        logger.LogDebug("Shape {ShapeName} mapping targets index {BaseIdx} which is not in the index mapping", shape.Name, baseIdx);
                         continue;
                     }
 
@@ -218,8 +219,8 @@ public class MeshBuilder
 
                     if (gltfIndex < 0 || gltfIndex >= primitiveVertices.Count)
                     {
-                        Global.Logger.LogWarning("Shape {ShapeName} mapping baseIdx {BaseIdx} -> gltfIndex {GltfIndex} is out of range [0, {Count})", 
-                            shape.Name, baseIdx, gltfIndex, primitiveVertices.Count);
+                        logger.LogWarning("Shape {ShapeName} mapping baseIdx {BaseIdx} -> gltfIndex {GltfIndex} is out of range [0, {Count})",
+                                          shape.Name, baseIdx, gltfIndex, primitiveVertices.Count);
                         continue;
                     }
 
@@ -322,18 +323,21 @@ public class MeshBuilder
                                                     bitangent.SanitizeTangent());
             } 
             default:
-                Global.Logger.LogDebug("Unknown vertex type, defaulting to VertexPosition {Vertex}", JsonSerializer.Serialize(vertex, new JsonSerializerOptions
+                if (logger.IsEnabled(LogLevel.Debug))
                 {
-                    WriteIndented = true,
-                    IncludeFields = true
-                }));
+                    logger.LogDebug("Unknown vertex type, defaulting to VertexPosition {Vertex}", JsonSerializer.Serialize(vertex, new JsonSerializerOptions
+                    {
+                        WriteIndented = true,
+                        IncludeFields = true
+                    }));
+                }
                 return new VertexPosition(vertex.Position!.Value);
         }
         // ReSharper restore CompareOfFloatsByEqualityOperator
     }
 
     /// <summary>Obtain the correct material type for a set of vertices.</summary>
-    private static Type GetVertexMaterialType(Mesh mesh)
+    private Type GetVertexMaterialType(Mesh mesh)
     {
         var vertices = mesh.Vertices;
         if (vertices.Count == 0)
@@ -381,17 +385,17 @@ public class MeshBuilder
             type = typeof(VertexColor1);
         }
         
-        if (warnings.Length > 0)
+        if (warnings.Length > 0 && logger.IsEnabled(LogLevel.Debug))
         {
-            Global.Logger.LogDebug("[{Path}] Mesh {MeshIdx}\n{Warnings}\n{Vertex}",
-                                     mesh.Path,
-                                     mesh.MeshIdx,
-                                     warnings.ToString().TrimEnd(),
-                                     JsonSerializer.Serialize(firstVertex, new JsonSerializerOptions
-                                     {
-                                         WriteIndented = true,
-                                         IncludeFields = true
-                                     }));
+            logger.LogDebug("[{Path}] Mesh {MeshIdx}\n{Warnings}\n{Vertex}",
+                            mesh.Path,
+                            mesh.MeshIdx,
+                            warnings.ToString().TrimEnd(),
+                            JsonSerializer.Serialize(firstVertex, new JsonSerializerOptions
+                            {
+                                WriteIndented = true,
+                                IncludeFields = true
+                            }));
         }
         
         return type;
@@ -515,7 +519,7 @@ public class MeshBuilder
             if (boneNode == null)
             {
                 if (boneWeight == 0) continue;
-                Global.Logger.LogDebug("Bone {BoneName} not found in bone map for {Mesh} but has weight {Weight}", boneName, Mesh.MeshIdx, boneWeight);
+                logger.LogDebug("Bone {BoneName} not found in bone map for {Mesh} but has weight {Weight}", boneName, Mesh.MeshIdx, boneWeight);
                 continue;
             }
             

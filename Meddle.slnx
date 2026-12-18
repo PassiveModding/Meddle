@@ -5,6 +5,7 @@
     <Platform Name="x86" />
   </Configurations>
   <Folder Name="/Lib/">
+    <Project Path="Meddle/Meddle.Logging/Meddle.Logging.csproj" />
     <Project Path="Meddle/Meddle.Formats/Meddle.Formats.csproj" />
     <Project Path="Meddle/Meddle.SqPack/Meddle.SqPack.csproj" />
     <Project Path="Meddle/Meddle.Utils/Meddle.Utils.csproj" />

@@ -18,53 +18,30 @@ using SharpGLTF.Scenes;
 
 namespace Meddle.Plugin.Models.Composer;
 
-public class InstanceComposer
+public static class InstanceComposeUtil
 {
-    private readonly SqPack.SqPack pack;
-    private readonly Configuration.ExportConfiguration exportConfig;
-    private readonly string outDir;
-    private readonly string cacheDir;
-    private readonly CancellationToken cancellationToken;
-    private readonly ComposerCache composerCache;
-    
-    public InstanceComposer(
-        SqPack.SqPack pack,
-        Configuration.ExportConfiguration exportConfig,
-        string outDir,
-        CancellationToken cancellationToken)
+    private static void SaveScene(ExportContext ctx, SceneBuilder scene, string name)
     {
-        this.pack = pack;
-        this.exportConfig = exportConfig;
-        this.outDir = outDir;
-        Directory.CreateDirectory(outDir);
-        this.cacheDir = Path.Combine(outDir, "cache");
-        Directory.CreateDirectory(cacheDir);
-        this.cancellationToken = cancellationToken;
-        this.composerCache = new ComposerCache(pack, cacheDir, exportConfig);
-    }
-
-    private void SaveScene(SceneBuilder scene, string name)
-    {
-        var path = outDir;
+        var path = ctx.OutDir;
         try
         {
-            Plugin.Logger.LogInformation("Saving scene to {Path}", path);
+            ctx.Logger.LogInformation("Saving scene to {Path}", path);
             var modelRoot = scene.ToGltf2();
-            ExportUtil.SaveAsType(modelRoot, exportConfig.ExportType, path, name);
+            ExportUtil.SaveAsType(modelRoot, ctx.Config.ExportType, path, name);
         }
         catch (Exception ex)
         {
-            Plugin.Logger.LogError(ex, "Failed to save scene to {Path}\n{Message}", path, ex.Message);
+            ctx.Logger.LogError(ex, "Failed to save scene to {Path}\n{Message}", path, ex.Message);
         }
     }
     
-    private void SaveRemainingScenes(ParsedInstanceType groupKey, int lastSceneIdx, int totalInstances, Dictionary<SceneBuilder, SceneStats> scenes)
+    private static void SaveRemainingScenes(ExportContext ctx, ParsedInstanceType groupKey, int lastSceneIdx, int totalInstances, Dictionary<SceneBuilder, SceneStats> scenes)
     {
         foreach (var (sceneBuilder, stats) in scenes)
         {
             if (stats is {Saved: false, Instances: > 0})
             {
-                SaveScene(sceneBuilder, $"{groupKey}_{lastSceneIdx:D4}-{totalInstances:D4}");
+                SaveScene(ctx, sceneBuilder, $"{groupKey}_{lastSceneIdx:D4}-{totalInstances:D4}");
                 stats.Saved = true;
             }
         }
@@ -76,7 +53,7 @@ public class InstanceComposer
         public bool Saved { get; set; }
     }
     
-    private void ComposeInstanceGroup(IGrouping<ParsedInstanceType, ParsedInstance> group, ExportProgress progress)
+    private static void ComposeInstanceGroup(ExportContext ctx, IGrouping<ParsedInstanceType, ParsedInstance> group, ExportProgress progress)
     {
         ParsedInstanceType[] pagedGroups =
         [
@@ -92,19 +69,19 @@ public class InstanceComposer
             var orderedInstances = group.OrderBy(x => x.Transform.Translation.LengthSquared()).ToArray();
             for (int i = 0; i < orderedInstances.Length; i++)
             {
-                if (cancellationToken.IsCancellationRequested) break;
+                if (ctx.CancellationToken.IsCancellationRequested) break;
                 progress.IncrementProgress();
                 try
                 {
-                    if (ComposeInstance(orderedInstances[i], scene, progress) != null)
+                    if (ComposeInstance(ctx, orderedInstances[i], scene, progress) != null)
                     {
                         var stats = scenes[scene];
                         stats.Instances++;
                         if (stats.Instances > 100 || scene.Instances.Count > 100)
                         {
-                            Plugin.Logger.LogDebug("Saving scene {key} {startIdx:D4}-{endIdx:D4} Instances: {instances} Nodes: {nodes}", 
-                                                   group.Key, lastSceneIdx, i, stats.Instances, scene.Instances.Count);
-                            SaveScene(scene, $"{group.Key}_{lastSceneIdx:D4}-{i:D4}");
+                            ctx.Logger.LogDebug("Saving scene {Key} {StartIdx:D4}-{EndIdx:D4} Instances: {Instances} Nodes: {Nodes}",
+                                                group.Key, lastSceneIdx, i, stats.Instances, scene.Instances.Count);
+                            SaveScene(ctx, scene, $"{group.Key}_{lastSceneIdx:D4}-{i:D4}");
                             scenes[scene].Saved = true;
                             lastSceneIdx = i;
         
@@ -115,11 +92,11 @@ public class InstanceComposer
                 }
                 catch (Exception ex)
                 { 
-                    TryLogInstanceComposeError(orderedInstances[i], ex);
+                    TryLogInstanceComposeError(ctx, orderedInstances[i], ex);
                 }
             }
             
-            SaveRemainingScenes(group.Key, lastSceneIdx, orderedInstances.Length, scenes);
+            SaveRemainingScenes(ctx, group.Key, lastSceneIdx, orderedInstances.Length, scenes);
         }
         else
         {
@@ -147,28 +124,28 @@ public class InstanceComposer
             var lastSceneIdx = 0;
             for (var i = 0; i < namedInstanceGroupings.Count; i++)
             {
-                if (cancellationToken.IsCancellationRequested) break;
+                if (ctx.CancellationToken.IsCancellationRequested) break;
                 // compile all to scene, paging only at end of processing named groups
                 var namedGroup = namedInstanceGroupings[i].ToArray();
                 var stats = scenes[scene];
                 for (var j = 0; j < namedGroup.Length; j++)
                 {
-                    if (cancellationToken.IsCancellationRequested) break;
+                    if (ctx.CancellationToken.IsCancellationRequested) break;
                     progress.IncrementProgress();
                     try
                     {
-                        if (ComposeInstance(namedGroup[j], scene, progress) != null)
+                        if (ComposeInstance(ctx, namedGroup[j], scene, progress) != null)
                         {
                             stats.Instances++;
                         }
                     }
                     catch (Exception ex)
                     { 
-                        TryLogInstanceComposeError(namedGroup[j], ex);
+                        TryLogInstanceComposeError(ctx, namedGroup[j], ex);
                     }
                 }
 
-                if (sceneMeshCache.TryGetValue(scene, out var sceneMeshes))
+                if (ctx.Memo.SceneMeshes.TryGetValue(scene, out var sceneMeshes))
                 {
                     if (sceneMeshes.Count > 300)
                     {
@@ -181,14 +158,14 @@ public class InstanceComposer
                 }
             }
             
-            SaveRemainingScenes(group.Key, lastSceneIdx, namedInstanceGroupings.Count, scenes);
+            SaveRemainingScenes(ctx, group.Key, lastSceneIdx, namedInstanceGroupings.Count, scenes);
         }
 
         void SaveSceneGroup(int i, ref SceneBuilder scene, ref int lastSceneIdx, SceneStats stats, Dictionary<SceneBuilder, SceneStats> scenes)
         {
-            Plugin.Logger.LogDebug("Saving scene {key} {startIdx:D4}-{endIdx:D4} Instances: {instances} Nodes: {nodes}", 
-                                   group.Key, lastSceneIdx, i, stats.Instances, scene.Instances.Count);
-            SaveScene(scene, $"{group.Key}_{lastSceneIdx:D4}-{i:D4}");
+            ctx.Logger.LogDebug("Saving scene {Key} {StartIdx:D4}-{EndIdx:D4} Instances: {Instances} Nodes: {Nodes}",
+                                group.Key, lastSceneIdx, i, stats.Instances, scene.Instances.Count);
+            SaveScene(ctx, scene, $"{group.Key}_{lastSceneIdx:D4}-{i:D4}");
             scenes[scene].Saved = true;
             lastSceneIdx = i;
 
@@ -197,40 +174,41 @@ public class InstanceComposer
         }
     }
     
-    private void TryLogInstanceComposeError(ParsedInstance instance, Exception ex)
+    private static void TryLogInstanceComposeError(ExportContext ctx, ParsedInstance instance, Exception ex)
     {
         try
         {
-            var blob = JsonSerializer.Serialize(instance, MaterialComposer.JsonOptions);
-            Plugin.Logger.LogError(ex, 
-                                   "Failed to compose instance {instance} {instanceType}\n{Message}\b{Blob}", 
-                                   instance.Id, 
-                                   instance.Type, 
-                                   ex.Message, blob);
+            var blob = JsonSerializer.Serialize(instance, ExportContext.JsonOptions);
+            ctx.Logger.LogError(ex,
+                                "Failed to compose instance {instance} {instanceType}\n{Message}\b{Blob}",
+                                instance.Id,
+                                instance.Type,
+                                ex.Message, blob);
         }
         catch (Exception ex2)
         {
-            Plugin.Logger.LogError(new AggregateException(ex, ex2), 
-                                   "Failed to compose instance {instance} {instanceType}\n{Message}", 
-                                   instance.Id, 
-                                   instance.Type,
-                                   ex.Message);
+            ctx.Logger.LogError(new AggregateException(ex, ex2),
+                                "Failed to compose instance {instance} {instanceType}\n{Message}",
+                                instance.Id,
+                                instance.Type,
+                                ex.Message);
         }
     }
     
-    public void Compose(ParsedInstance[] instances, ProgressWrapper wrapper)
+    public static void Compose(ExportContext ctx, ParsedInstance[] instances, ProgressWrapper wrapper)
     {
+        ctx = ctx.WithLogger(typeof(InstanceComposeUtil));
         try
         {
-            var instanceBlob = JsonSerializer.Serialize(instances, MaterialComposer.JsonOptions);
-            File.WriteAllText(Path.Combine(outDir, "instance_blob.json"), instanceBlob);
+            var instanceBlob = JsonSerializer.Serialize(instances, ExportContext.JsonOptions);
+            File.WriteAllText(Path.Combine(ctx.OutDir, "instance_blob.json"), instanceBlob);
         }
         catch (Exception ex)
         {
-            Plugin.Logger.LogError(ex, "Failed to save instance blob\n{Message}", ex.Message);
+            ctx.Logger.LogError(ex, "Failed to save instance blob\n{Message}", ex.Message);
         }
         
-        composerCache.SaveArrayTextures();
+        ctx.Assets.SaveArrayTextures();
 
         var instanceGroups = instances.GroupBy(x => x.Type);
         // place characters and shared last to reduce shifting in ui
@@ -241,29 +219,10 @@ public class InstanceComposer
             .ToArray();
         
         wrapper.Progress = new ExportProgress(instances.Length, "Composing Instances");
-        // Parallel.ForEach(instanceGroups, group =>
-        // {
-        //     if (cancellationToken.IsCancellationRequested) return;
-        //     Plugin.Logger.LogInformation("Composing instances of type {InstanceType} ({InstanceCount})", group.Key, group.Count());
-        //     var groupProgress = new ExportProgress(group.Count(), $"Composing {group.Key}")
-        //     {
-        //         Parent = wrapper.Progress
-        //     };
-        //     wrapper.Progress.Children.Add(groupProgress);
-        //     try
-        //     {
-        //         ComposeInstanceGroup(group, groupProgress);
-        //     }
-        //     catch (Exception ex)
-        //     {
-        //         Plugin.Logger.LogError(ex, "Failed to compose instance group {InstanceType}\n{Message}", group.Key, ex.Message);
-        //     }
-        //     groupProgress.IsComplete = true;
-        // });
         foreach (var group in instanceGroups)
         {
-            if (cancellationToken.IsCancellationRequested) break;
-            Plugin.Logger.LogInformation("Composing instances of type {InstanceType} ({InstanceCount})", group.Key, group.Count());
+            if (ctx.CancellationToken.IsCancellationRequested) break;
+            ctx.Logger.LogInformation("Composing instances of type {InstanceType} ({InstanceCount})", group.Key, group.Count());
             var groupProgress = new ExportProgress(group.Count(), $"Composing {group.Key}")
             {
                 Parent = wrapper.Progress
@@ -271,70 +230,69 @@ public class InstanceComposer
             wrapper.Progress.Children.Add(groupProgress);
             try
             {
-                ComposeInstanceGroup(group, groupProgress);
+                ComposeInstanceGroup(ctx, group, groupProgress);
             }
             catch (Exception ex)
             {
-                Plugin.Logger.LogError(ex, "Failed to compose instance group {InstanceType}\n{Message}", group.Key, ex.Message);
+                ctx.Logger.LogError(ex, "Failed to compose instance group {InstanceType}\n{Message}", group.Key, ex.Message);
             }
             groupProgress.IsComplete = true;
         }
         
-        Plugin.Logger.LogInformation("Finished composing instances");
+        ctx.Logger.LogInformation("Finished composing instances");
     }
 
-    private readonly Dictionary<SceneBuilder, HashSet<IMeshBuilder<MaterialBuilder>>> sceneMeshCache = new();
-    public NodeBuilder? ComposeInstance(ParsedInstance parsedInstance, SceneBuilder scene, ExportProgress rootProgress)
+    public static NodeBuilder? ComposeInstance(ExportContext ctx, ParsedInstance parsedInstance, SceneBuilder scene, ExportProgress rootProgress)
     {
-        if (cancellationToken.IsCancellationRequested) return null;
+        if (ctx.CancellationToken.IsCancellationRequested) return null;
         if (parsedInstance is ParsedLightInstance parsedLightInstance)
         {
-            return ComposeLight(parsedLightInstance, scene);
+            return ComposeLight(ctx, parsedLightInstance, scene);
         }
 
         if (parsedInstance is ParsedEnvLightInstance parsedEnvLightInstance)
         {
-            return ComposeEnvLight(parsedEnvLightInstance, scene);
+            return ComposeEnvLight(ctx, parsedEnvLightInstance, scene);
         }
         
         if (parsedInstance is ParsedTerrainInstance parsedTerrainInstance)
         {
-            return ComposeTerrain(parsedTerrainInstance, scene, rootProgress);
+            return ComposeTerrain(ctx, parsedTerrainInstance, scene, rootProgress);
         }
         
         if (parsedInstance is ParsedBgPartsInstance parsedBgPartsInstance)
         {
-            return ComposeBgPartsInstance(parsedBgPartsInstance, scene);
+            return ComposeBgPartsInstance(ctx, parsedBgPartsInstance, scene);
         }
         
         if (parsedInstance is ParsedSharedInstance parsedSharedInstance)
         {
-            return ComposeSharedInstance(parsedSharedInstance, scene, rootProgress);
+            return ComposeSharedInstance(ctx, parsedSharedInstance, scene, rootProgress);
         }
         
         if (parsedInstance is ParsedCharacterInstance parsedCharacterInstance)
         {
-            return ComposeCharacterInstance(parsedCharacterInstance, scene, rootProgress);
+            return ComposeCharacterInstance(ctx, parsedCharacterInstance, scene, rootProgress);
         }
         
         if (parsedInstance is ParsedCameraInstance parsedCameraInstance)
         {
-            return ComposeCameraInstance(parsedCameraInstance, scene);
+            return ComposeCameraInstance(ctx, parsedCameraInstance, scene);
         }
 
         if (parsedInstance is ParsedWorldDecalInstance parsedDecalInstance)
         {
-            return ComposeDecalInstance(parsedDecalInstance, scene);
+            return ComposeDecalInstance(ctx, parsedDecalInstance, scene);
         }
         
         return null;
     }
-    private NodeBuilder ComposeDecalInstance(ParsedWorldDecalInstance parsedWorldDecalInstance, SceneBuilder scene)
+    private static NodeBuilder ComposeDecalInstance(ExportContext ctx, ParsedWorldDecalInstance parsedWorldDecalInstance, SceneBuilder scene)
     {
         var root = new NodeBuilder($"{parsedWorldDecalInstance.Type}_{parsedWorldDecalInstance.Id}");
-        var cachedDiffuse = Path.GetRelativePath(cacheDir, composerCache.CacheTexture(parsedWorldDecalInstance.Diffuse.FullPath));
-        var cachedNormal = Path.GetRelativePath(cacheDir, composerCache.CacheTexture(parsedWorldDecalInstance.Normal.FullPath));
-        var cachedSpecular = Path.GetRelativePath(cacheDir, composerCache.CacheTexture(parsedWorldDecalInstance.Specular.FullPath));
+        var cachedDiffuse = Path.GetRelativePath(ctx.CacheDir, ctx.Assets.CacheTexture(parsedWorldDecalInstance.Diffuse.FullPath));
+        var cachedNormal = Path.GetRelativePath(ctx.CacheDir, ctx.Assets.CacheTexture(parsedWorldDecalInstance.Normal.FullPath));
+        var cachedSpecular = Path.GetRelativePath(ctx.CacheDir, ctx.Assets.CacheTexture(parsedWorldDecalInstance.Specular.FullPath));
         var decalData = new
         {
             DiffusePath = parsedWorldDecalInstance.Diffuse.FullPath,
@@ -345,14 +303,14 @@ public class InstanceComposer
             SpecularCachePath = cachedSpecular,
         };
         
-        root.Extras = JsonNode.Parse(JsonSerializer.Serialize(decalData, MaterialComposer.JsonOptions));
+        root.Extras = JsonNode.Parse(JsonSerializer.Serialize(decalData, ExportContext.JsonOptions));
         root.SetLocalTransform(parsedWorldDecalInstance.Transform.AffineTransform, true);
         scene.AddNode(root);
         
         return root;
     }
 
-    private NodeBuilder ComposeCameraInstance(ParsedCameraInstance parsedCameraInstance, SceneBuilder scene)
+    private static NodeBuilder ComposeCameraInstance(ExportContext ctx, ParsedCameraInstance parsedCameraInstance, SceneBuilder scene)
     {
         var perspective = new CameraBuilder.Perspective(aspectRatio: parsedCameraInstance.AspectRatio, fovy: parsedCameraInstance.FoV, znear: 0.01f, zfar: 1000f);
         var root = new NodeBuilder($"{parsedCameraInstance.Type}_{parsedCameraInstance.Id}")
@@ -370,15 +328,14 @@ public class InstanceComposer
         return root;
     }
 
-    public NodeBuilder? ComposeCharacterInstance(ParsedCharacterInstance instance, SceneBuilder scene, ExportProgress rootProgress)
+    public static NodeBuilder? ComposeCharacterInstance(ExportContext ctx, ParsedCharacterInstance instance, SceneBuilder scene, ExportProgress rootProgress)
     {
         if (instance.CharacterInfo == null)
         {
-            Plugin.Logger.LogWarning("Character instance {InstanceId} has no character info", instance.Id);
+            ctx.Logger.LogWarning("Character instance {InstanceId} has no character info", instance.Id);
             return null;
         }
-        var characterComposer = new CharacterComposer(composerCache, exportConfig, cancellationToken);
-        var root = new NodeBuilder($"{instance.Type}_{instance.Name}_{instance.Id}");
+                var root = new NodeBuilder($"{instance.Type}_{instance.Name}_{instance.Id}");
         
         var characterProgress = new ExportProgress(instance.CharacterInfo.Models.Count, "Character Meshes");
         rootProgress.Children.Add(characterProgress);
@@ -396,13 +353,13 @@ public class InstanceComposer
                 }
             }
 
-            if (exportConfig.PoseMode != SkeletonUtils.PoseMode.None)
+            if (ctx.Config.PoseMode != SkeletonUtils.PoseMode.None)
             {
                 // set scale to 1 since exporting with pose should already set this on the root bone.
                 cTransform = cTransform.WithScale(Vector3.One);
             }
 
-            characterComposer.Compose(instance.CharacterInfo, scene, root, characterProgress, cTransform.Matrix);
+            CharacterComposeUtil.Compose(ctx, instance.CharacterInfo, scene, root, characterProgress, cTransform.Matrix);
             root.SetLocalTransform(cTransform, true);
         }
         finally
@@ -412,7 +369,7 @@ public class InstanceComposer
         return root;
     }
     
-    public NodeBuilder? ComposeSharedInstance(ParsedSharedInstance instance, SceneBuilder scene, ExportProgress rootProgress)
+    public static NodeBuilder? ComposeSharedInstance(ExportContext ctx, ParsedSharedInstance instance, SceneBuilder scene, ExportProgress rootProgress)
     {
         var sharedGroupProgress = new ExportProgress(instance.Children.Count, "Shared Group");
         rootProgress.Children.Add(sharedGroupProgress);
@@ -441,8 +398,8 @@ public class InstanceComposer
             bool validChild = false;
             foreach (var child in instance.Children)
             {
-                if (cancellationToken.IsCancellationRequested) break;
-                var childNode = ComposeInstance(child, scene, sharedGroupProgress);
+                if (ctx.CancellationToken.IsCancellationRequested) break;
+                var childNode = ComposeInstance(ctx, child, scene, sharedGroupProgress);
                 if (childNode != null)
                 {
                     root.AddNode(childNode);
@@ -457,11 +414,11 @@ public class InstanceComposer
             
             if (instance.Transform.Scale != Vector3.One)
             {
-                Plugin.Logger.LogDebug("Shared group {InstanceId} has non-unity scale {Scale}", instance.Id, instance.Transform.Scale);
+                ctx.Logger.LogDebug("Shared group {InstanceId} has non-unity scale {Scale}", instance.Id, instance.Transform.Scale);
                 extrasDict.Add("RealScale", instance.Transform.Scale);
             }
             
-            root.Extras = JsonNode.Parse(JsonSerializer.Serialize(extrasDict, MaterialComposer.JsonOptions));
+            root.Extras = JsonNode.Parse(JsonSerializer.Serialize(extrasDict, ExportContext.JsonOptions));
             
             return root;
         } 
@@ -471,31 +428,29 @@ public class InstanceComposer
         }
     }
     
-    private readonly Dictionary<string, Dictionary<int, MaterialBuilder>> bgPartMaterialCache = new();
-    private readonly Dictionary<nint, IMeshBuilder<MaterialBuilder>[]> meshBuilderCache = new();
     
-    public NodeBuilder? ComposeBgPartsInstance(ParsedBgPartsInstance bgPartsInstance, SceneBuilder scene)
+    public static NodeBuilder? ComposeBgPartsInstance(ExportContext ctx, ParsedBgPartsInstance bgPartsInstance, SceneBuilder scene)
     {
-        if (bgPartsInstance.IsVisible == false && exportConfig.SkipHiddenBgParts)
+        if (bgPartsInstance.IsVisible == false && ctx.Config.SkipHiddenBgParts)
         {
-            Plugin.Logger.LogDebug("BgParts instance {InstanceId} is not visible and export config is set to skip hidden", bgPartsInstance.Id);
+            ctx.Logger.LogDebug("BgParts instance {InstanceId} is not visible and export config is set to skip hidden", bgPartsInstance.Id);
             return null;
         }
 
-        var sceneCache = sceneMeshCache.GetValueOrDefault(scene, []);
-        sceneMeshCache[scene] = sceneCache;
+        var sceneCache = ctx.Memo.SceneMeshes.GetValueOrDefault(scene, []);
+        ctx.Memo.SceneMeshes[scene] = sceneCache;
         IMeshBuilder<MaterialBuilder>[]? meshes = null;
-        if (bgPartsInstance is {ModelPtr: not null, Stain: null, BgChangeMaterial: null} && meshBuilderCache.TryGetValue(bgPartsInstance.ModelPtr.Value, out meshes))
+        if (bgPartsInstance is {ModelPtr: not null, Stain: null, BgChangeMaterial: null} && ctx.Memo.MeshBuilders.TryGetValue(bgPartsInstance.ModelPtr.Value, out meshes))
         {
-            Plugin.Logger.LogDebug("Using cached meshes for BgParts instance {InstanceId}", bgPartsInstance.Id);
+            ctx.Logger.LogDebug("Using cached meshes for BgParts instance {InstanceId}", bgPartsInstance.Id);
         }
 
         if (meshes == null)
         {
-            var mdlData = pack.GetFileOrReadFromDisk(bgPartsInstance.Path.FullPath);
+            var mdlData = ctx.Pack.GetFileOrReadFromDisk(bgPartsInstance.Path.FullPath);
             if (mdlData == null)
             {
-                Plugin.Logger.LogWarning("Failed to load model file: {Path}", bgPartsInstance.Path.FullPath);
+                ctx.Logger.LogWarning("Failed to load model file: {Path}", bgPartsInstance.Path.FullPath);
                 return null;
             }
 
@@ -512,10 +467,10 @@ public class InstanceComposer
                     mtrlPath = bgChangeMaterial.Value.MaterialPath;
                 }
 
-                if (!bgPartMaterialCache.TryGetValue(mtrlPath, out var bgPartMtrlCache))
+                if (!ctx.Memo.BgPartMaterials.TryGetValue(mtrlPath, out var bgPartMtrlCache))
                 {
                     bgPartMtrlCache = new Dictionary<int, MaterialBuilder>();
-                    bgPartMaterialCache[mtrlPath] = bgPartMtrlCache;
+                    ctx.Memo.BgPartMaterials[mtrlPath] = bgPartMtrlCache;
                 }
 
                 if (bgPartMtrlCache.TryGetValue((int?)bgPartsInstance.Stain?.RowId ?? -1, out var cachedBuilder))
@@ -524,13 +479,13 @@ public class InstanceComposer
                 }
                 else
                 {
-                    var output = composerCache.ComposeMaterial(mtrlPath, stainInstance: bgPartsInstance);
+                    var output = MaterialComposeUtil.ComposeMaterial(ctx, mtrlPath, stainInstance: bgPartsInstance);
                     materialBuilders.Add(output);
                 }
             }
 
             var model = new Model(bgPartsInstance.Path.GamePath, mdlFile, null);
-            var meshExports = ModelBuilder.BuildMeshes(model, materialBuilders, [], null, exportConfig.CreateMeshBuilderOptions());
+            var meshExports = ModelBuilder.BuildMeshes(model, materialBuilders, [], null, ctx.Config.CreateMeshBuilderOptions());
             meshes = meshExports.Select(x => x.Mesh).ToArray();
         }
         
@@ -542,7 +497,7 @@ public class InstanceComposer
                 ModelName = Path.GetFileNameWithoutExtension(bgPartsInstance.Path.FullPath),
                 ModelType = bgPartsInstance.Type,
                 IsVisible = bgPartsInstance.IsVisible,
-            }, MaterialComposer.JsonOptions))
+            }, ExportContext.JsonOptions))
         };
         if (meshes.Length == 1)
         {
@@ -565,19 +520,18 @@ public class InstanceComposer
         
         if (bgPartsInstance is {ModelPtr: not null, Stain: null, BgChangeMaterial: null})
         {
-            meshBuilderCache[bgPartsInstance.ModelPtr.Value] = meshes;
+            ctx.Memo.MeshBuilders[bgPartsInstance.ModelPtr.Value] = meshes;
         }
         root.SetLocalTransform(bgPartsInstance.Transform.AffineTransform, false);
         return root;
     }
     
     
-    private readonly Dictionary<ParsedTerrainInstance, Dictionary<string, MaterialBuilder>> terrainMaterialCache = new();
-    public NodeBuilder ComposeTerrain(ParsedTerrainInstance terrainInstance, SceneBuilder scene, ExportProgress rootProgress)
+    public static NodeBuilder ComposeTerrain(ExportContext ctx, ParsedTerrainInstance terrainInstance, SceneBuilder scene, ExportProgress rootProgress)
     {
         var root = new NodeBuilder($"{terrainInstance.Type}_{terrainInstance.Path.GamePath}");
         var teraPath = $"{terrainInstance.Path.GamePath}/bgplate/terrain.tera";
-        var teraData = pack.GetFileOrReadFromDisk(teraPath);
+        var teraData = ctx.Pack.GetFileOrReadFromDisk(teraPath);
         if (teraData == null) throw new Exception($"Failed to load terrain file: {teraPath}");
         var teraFile = new TeraFile(teraData);
         
@@ -594,38 +548,38 @@ public class InstanceComposer
 
         foreach (var (i, platePos, distance) in terrainPlates)
         {
-            if (cancellationToken.IsCancellationRequested) break;
-            Plugin.Logger.LogInformation("Parsing plate {i}", i);
+            if (ctx.CancellationToken.IsCancellationRequested) break;
+            ctx.Logger.LogInformation("Parsing plate {Plate}", i);
             var plateTransform = new Transform(new Vector3(platePos.X, 0, platePos.Y), Quaternion.Identity, Vector3.One);
-            if (exportConfig.LimitTerrainExportRange)
+            if (ctx.Config.LimitTerrainExportRange)
             {
                 var searchOrigin = terrainInstance.SearchOrigin;
-                if (distance > exportConfig.TerrainExportDistance)
+                if (distance > ctx.Config.TerrainExportDistance)
                 {
-                    Plugin.Logger.LogDebug("Skipping plate {i} at distance {distance} from search origin {searchOrigin} (limit: {limit})",
-                                            i, distance, searchOrigin, exportConfig.TerrainExportDistance);
+                    ctx.Logger.LogDebug("Skipping plate {Plate} at distance {Distance} from search origin {SearchOrigin} (limit: {Limit})",
+                                        i, distance, searchOrigin, ctx.Config.TerrainExportDistance);
                     terrainProgress.IncrementProgress();
                     continue;
                 }
             }
             var mdlPath = $"{terrainInstance.Path.GamePath}/bgplate/{i:D4}.mdl";
-            var mdlData = pack.GetFileOrReadFromDisk(mdlPath);
+            var mdlData = ctx.Pack.GetFileOrReadFromDisk(mdlPath);
             if (mdlData == null)
             {
                 throw new Exception($"Failed to load model file {mdlPath} returned null");
             }
             
-            Plugin.Logger.LogInformation("Loaded model {mdlPath}", mdlPath);
+            ctx.Logger.LogInformation("Loaded model {MdlPath}", mdlPath);
             var mdlFile = new MdlFile(mdlData);
 
             var materials = mdlFile.GetMaterialNames().Select(x => x.Value).ToArray();
             var materialBuilders = new List<MaterialBuilder>();
             foreach (var mtrlPath in materials)
             {
-                if (!terrainMaterialCache.TryGetValue(terrainInstance, out var terrainMtrlCache))
+                if (!ctx.Memo.TerrainMaterials.TryGetValue(terrainInstance, out var terrainMtrlCache))
                 {
                     terrainMtrlCache = new Dictionary<string, MaterialBuilder>();
-                    terrainMaterialCache[terrainInstance] = terrainMtrlCache;
+                    ctx.Memo.TerrainMaterials[terrainInstance] = terrainMtrlCache;
                 }
                 
                 if (terrainMtrlCache.TryGetValue(mtrlPath, out var cachedBuilder))
@@ -634,18 +588,18 @@ public class InstanceComposer
                 }
                 else
                 {
-                    var materialBuilder = composerCache.ComposeMaterial(mtrlPath);
+                    var materialBuilder = MaterialComposeUtil.ComposeMaterial(ctx, mtrlPath);
                     materialBuilders.Add(materialBuilder);
                 }
             }
 
             var model = new Model(mdlPath, mdlFile, null);
-            var meshes = ModelBuilder.BuildMeshes(model, materialBuilders, [], null, exportConfig.CreateMeshBuilderOptions());
+            var meshes = ModelBuilder.BuildMeshes(model, materialBuilders, [], null, ctx.Config.CreateMeshBuilderOptions());
 
             var plateRoot = new NodeBuilder(mdlPath);
             for (var meshIdx = 0; meshIdx < meshes.Count; meshIdx++)
             {
-                if (cancellationToken.IsCancellationRequested) break;
+                if (ctx.CancellationToken.IsCancellationRequested) break;
                 var mesh = meshes[meshIdx];
                 scene.AddRigidMesh(mesh.Mesh, plateRoot);
             }
@@ -657,9 +611,9 @@ public class InstanceComposer
         
         terrainProgress.IsComplete = true;
 
-        if (exportConfig.IncludeGrass || exportConfig.IncludeGrassBlades)
+        if (ctx.Config.IncludeGrass || ctx.Config.IncludeGrassBlades)
         {
-            ComposeGrass(terrainInstance, rootProgress);
+            ComposeGrass(ctx, terrainInstance, rootProgress);
         }
 
         root.SetLocalTransform(terrainInstance.Transform.AffineTransform, true);
@@ -679,10 +633,10 @@ public class InstanceComposer
         public int BladeCount;
     }
 
-    private void ComposeGrass(ParsedTerrainInstance terrainInstance, ExportProgress rootProgress)
+    private static void ComposeGrass(ExportContext ctx, ParsedTerrainInstance terrainInstance, ExportProgress rootProgress)
     {
         var grassDir = $"{terrainInstance.Path.GamePath}/grass";
-        var gzdData = pack.GetFileOrReadFromDisk($"{grassDir}/grass_zone_data.gzd");
+        var gzdData = ctx.Pack.GetFileOrReadFromDisk($"{grassDir}/grass_zone_data.gzd");
         if (gzdData == null) return;
 
         GzdFile gzd;
@@ -692,17 +646,17 @@ public class InstanceComposer
         }
         catch (Exception e)
         {
-            Plugin.Logger.LogWarning("Failed to parse {GrassDir}/grass_zone_data.gzd: {Message}", grassDir, e.Message);
+            ctx.Logger.LogWarning("Failed to parse {GrassDir}/grass_zone_data.gzd: {Message}", grassDir, e.Message);
             return;
         }
 
-        var composeModels = exportConfig.IncludeGrass;
-        var composeBlades = exportConfig.IncludeGrassBlades;
+        var composeModels = ctx.Config.IncludeGrass;
+        var composeBlades = ctx.Config.IncludeGrassBlades;
         int[] tiers = composeBlades ? [0, 1, 2] : [2];
         var grassProgress = new ExportProgress(tiers.Sum(t => gzd.Cells[t].Length), "Grass Cells");
         rootProgress.Children.Add(grassProgress);
 
-        var ctx = new GrassContext
+        var grass = new GrassContext
         {
             Gzd = gzd,
             GrassDir = grassDir,
@@ -712,13 +666,13 @@ public class InstanceComposer
 
         foreach (var (tier, cell) in tiers.SelectMany(t => gzd.Cells[t].Select(c => (t, c))))
         {
-            if (cancellationToken.IsCancellationRequested) break;
-            if (exportConfig.LimitTerrainExportRange)
+            if (ctx.CancellationToken.IsCancellationRequested) break;
+            if (ctx.Config.LimitTerrainExportRange)
             {
                 var distance = Vector2.Distance(
                     new Vector2(terrainInstance.SearchOrigin.X, terrainInstance.SearchOrigin.Z),
                     new Vector2(cell.Center.X, cell.Center.Z));
-                if (distance - cell.Radius > exportConfig.TerrainExportDistance)
+                if (distance - cell.Radius > ctx.Config.TerrainExportDistance)
                 {
                     grassProgress.IncrementProgress();
                     continue;
@@ -726,10 +680,10 @@ public class InstanceComposer
             }
 
             var ggdPath = $"{grassDir}/{cell.GgdName}";
-            var ggdData = pack.GetFileOrReadFromDisk(ggdPath);
+            var ggdData = ctx.Pack.GetFileOrReadFromDisk(ggdPath);
             if (ggdData == null)
             {
-                Plugin.Logger.LogWarning("Failed to load grass cell {GgdPath}", ggdPath);
+                ctx.Logger.LogWarning("Failed to load grass cell {GgdPath}", ggdPath);
                 grassProgress.IncrementProgress();
                 continue;
             }
@@ -741,7 +695,7 @@ public class InstanceComposer
             }
             catch (Exception e)
             {
-                Plugin.Logger.LogWarning("Failed to parse {GgdPath}: {Message}", ggdPath, e.Message);
+                ctx.Logger.LogWarning("Failed to parse {GgdPath}: {Message}", ggdPath, e.Message);
                 grassProgress.IncrementProgress();
                 continue;
             }
@@ -753,7 +707,7 @@ public class InstanceComposer
                 int streamIdx;
                 if (composeBlades)
                 {
-                    streamIdx = AppendGrassBladeInstances(ctx, ggd, record, tier);
+                    streamIdx = AppendGrassBladeInstances(grass, ggd, record, tier);
                 }
                 else
                 {
@@ -763,7 +717,7 @@ public class InstanceComposer
 
                 if (composeModels)
                 {
-                    ComposeGrassModelInstances(ctx, ggd, record, cell, recordIdx, streamIdx);
+                    ComposeGrassModelInstances(ctx, grass, ggd, record, cell, recordIdx, streamIdx);
                 }
             }
 
@@ -772,32 +726,32 @@ public class InstanceComposer
 
         if (composeBlades)
         {
-            AddGrassBladeNodes(ctx);
+            AddGrassBladeNodes(ctx, grass);
         }
 
         grassProgress.IsComplete = true;
-        if (ctx.ModelCount == 0 && ctx.BladeCount == 0) return;
+        if (grass.ModelCount == 0 && grass.BladeCount == 0) return;
 
         var baseName = terrainInstance.Path.GamePath;
-        if (ctx.ModelScene != null && ctx.ModelCount > 0)
+        if (grass.ModelScene != null && grass.ModelCount > 0)
         {
-            SaveScene(ctx.ModelScene, $"{baseName}_grass_models");
+            SaveScene(ctx, grass.ModelScene, $"{baseName}_grass_models");
         }
 
-        if (ctx.BladeScene != null && ctx.BladeCount > 0)
+        if (grass.BladeScene != null && grass.BladeCount > 0)
         {
-            SaveScene(ctx.BladeScene, $"{baseName}_grass_blades");
+            SaveScene(ctx, grass.BladeScene, $"{baseName}_grass_blades");
         }
 
-        Plugin.Logger.LogInformation("Composed {ModelCount} grass model instances and {BladeCount} blade points from {GrassDir}",
-                                     ctx.ModelCount, ctx.BladeCount, grassDir);
+        ctx.Logger.LogInformation("Composed {ModelCount} grass model instances and {BladeCount} blade points from {GrassDir}",
+                                  grass.ModelCount, grass.BladeCount, grassDir);
     }
 
-    private static int AppendGrassBladeInstances(GrassContext ctx, GgdFile ggd, GgdRecord record, int tier)
+    private static int AppendGrassBladeInstances(GrassContext grass, GgdFile ggd, GgdRecord record, int tier)
     {
-        var mesh = ctx.BladeMeshes[tier] ??=
+        var mesh = grass.BladeMeshes[tier] ??=
             new MeshBuilder<VertexPosition, GrassBladeVertex, VertexEmpty>($"grass_blades_{"hml"[tier]}");
-        var primitive = mesh.UsePrimitive(ctx.BladeMaterial, 1);
+        var primitive = mesh.UsePrimitive(grass.BladeMaterial, 1);
         var streamIdx = 0;
         for (var lodGroup = 0; lodGroup < 3; lodGroup++)
         {
@@ -805,22 +759,23 @@ public class InstanceComposer
             {
                 var instance = record.Instances[streamIdx];
                 primitive.AddPoint(BuildBladeVertex(ggd, instance, lodGroup));
-                ctx.BladeCount++;
+                grass.BladeCount++;
             }
         }
 
         return streamIdx;
     }
 
-    private void ComposeGrassModelInstances(
-        GrassContext ctx, GgdFile ggd, GgdRecord record, GzdCell cell, int recordIdx, int streamIdx)
+    private static void ComposeGrassModelInstances(
+        ExportContext ctx,
+        GrassContext grass, GgdFile ggd, GgdRecord record, GzdCell cell, int recordIdx, int streamIdx)
     {
         for (var slot = 0; slot < 32; slot++)
         {
             var count = record.Header.ModelCount(slot);
             if (count == 0) continue;
 
-            var meshes = ComposeGrassModelSlot(ctx, slot);
+            var meshes = ComposeGrassModelSlot(ctx, grass, slot);
             if (meshes == null)
             {
                 streamIdx += count;
@@ -842,39 +797,39 @@ public class InstanceComposer
                 {
                     Extras = JsonNode.Parse(JsonSerializer.Serialize(new
                     {
-                        ModelPath = ctx.Gzd.ModelPaths[slot],
+                        ModelPath = grass.Gzd.ModelPaths[slot],
                         GrassCell = cell.GgdName,
                         GrassModelSlot = slot,
-                    }, MaterialComposer.JsonOptions))
+                    }, ExportContext.JsonOptions))
                 };
                 foreach (var mesh in meshes)
                 {
-                    ctx.ModelScene!.AddRigidMesh(mesh, node);
+                    grass.ModelScene!.AddRigidMesh(mesh, node);
                 }
 
                 node.SetLocalTransform(transform.AffineTransform, false);
-                ctx.ModelCount++;
+                grass.ModelCount++;
             }
         }
     }
 
-    private void AddGrassBladeNodes(GrassContext ctx)
+    private static void AddGrassBladeNodes(ExportContext ctx, GrassContext grass)
     {
-        if (ctx.BladeMeshes.All(m => m == null)) return;
+        if (grass.BladeMeshes.All(m => m == null)) return;
 
-        var grassTextures = ctx.Gzd.TextureSuffixes
+        var grassTextures = grass.Gzd.TextureSuffixes
                                .Where(s => !string.IsNullOrEmpty(s))
-                               .Select(s => $"{ctx.GrassDir}/{s}.tex")
+                               .Select(s => $"{grass.GrassDir}/{s}.tex")
                                .Select(object (texPath) =>
                                {
                                    try
                                    {
-                                       var cachePath = Path.GetRelativePath(cacheDir, composerCache.CacheTexture(texPath));
+                                       var cachePath = Path.GetRelativePath(ctx.CacheDir, ctx.Assets.CacheTexture(texPath));
                                        return new { GamePath = texPath, CachePath = (string?)cachePath };
                                    }
                                    catch (Exception e)
                                    {
-                                       Plugin.Logger.LogWarning("Failed to cache grass texture {TexPath}: {Message}", texPath, e.Message);
+                                       ctx.Logger.LogWarning("Failed to cache grass texture {TexPath}: {Message}", texPath, e.Message);
                                        return new { GamePath = texPath, CachePath = (string?)null };
                                    }
                                })
@@ -882,9 +837,9 @@ public class InstanceComposer
 
         for (var tier = 0; tier < 3; tier++)
         {
-            if (ctx.BladeMeshes[tier] == null) continue;
+            if (grass.BladeMeshes[tier] == null) continue;
 
-            var node = new NodeBuilder($"GrassBlades_{ctx.GrassDir}_{"hml"[tier]}")
+            var node = new NodeBuilder($"GrassBlades_{grass.GrassDir}_{"hml"[tier]}")
             {
                 Extras = JsonNode.Parse(JsonSerializer.Serialize(new
                 {
@@ -899,9 +854,9 @@ public class InstanceComposer
                         _BEND = "per-type bend amount, bend scale",
                         _RANDRANGE = "cell header scaleMin, scaleMax, rotMin, rotMax (radians)",
                     },
-                }, MaterialComposer.JsonOptions))
+                }, ExportContext.JsonOptions))
             };
-            ctx.BladeScene!.AddRigidMesh(ctx.BladeMeshes[tier]!, node);
+            grass.BladeScene!.AddRigidMesh(grass.BladeMeshes[tier]!, node);
         }
     }
 
@@ -923,40 +878,40 @@ public class InstanceComposer
         return new VertexBuilder<VertexPosition, GrassBladeVertex, VertexEmpty>(new VertexPosition(position), vertex);
     }
 
-    private IMeshBuilder<MaterialBuilder>[]? ComposeGrassModelSlot(GrassContext ctx, int slot)
+    private static IMeshBuilder<MaterialBuilder>[]? ComposeGrassModelSlot(ExportContext ctx, GrassContext grass, int slot)
     {
-        if (ctx.SlotMeshCache.TryGetValue(slot, out var cached)) return cached;
+        if (grass.SlotMeshCache.TryGetValue(slot, out var cached)) return cached;
 
         IMeshBuilder<MaterialBuilder>[]? meshes = null;
-        if (slot >= ctx.Gzd.ModelPaths.Length)
+        if (slot >= grass.Gzd.ModelPaths.Length)
         {
-            Plugin.Logger.LogWarning("Grass model slot {Slot} out of range ({Count} model paths in gzd)", slot, ctx.Gzd.ModelPaths.Length);
+            ctx.Logger.LogWarning("Grass model slot {Slot} out of range ({Count} model paths in gzd)", slot, grass.Gzd.ModelPaths.Length);
         }
         else
         {
-            var mdlPath = ctx.Gzd.ModelPaths[slot];
-            var mdlData = pack.GetFileOrReadFromDisk(mdlPath);
+            var mdlPath = grass.Gzd.ModelPaths[slot];
+            var mdlData = ctx.Pack.GetFileOrReadFromDisk(mdlPath);
             if (mdlData == null)
             {
-                Plugin.Logger.LogWarning("Failed to load grass model {MdlPath}", mdlPath);
+                ctx.Logger.LogWarning("Failed to load grass model {MdlPath}", mdlPath);
             }
             else
             {
                 var mdlFile = new MdlFile(mdlData);
                 var materialBuilders = mdlFile.GetMaterialNames()
-                                              .Select(x => composerCache.ComposeMaterial(x.Value))
+                                              .Select(x => MaterialComposeUtil.ComposeMaterial(ctx, x.Value))
                                               .ToList();
                 var model = new Model(mdlPath, mdlFile, null);
-                meshes = ModelBuilder.BuildMeshes(model, materialBuilders, [], null, exportConfig.CreateMeshBuilderOptions())
+                meshes = ModelBuilder.BuildMeshes(model, materialBuilders, [], null, ctx.Config.CreateMeshBuilderOptions())
                                      .Select(x => x.Mesh).ToArray();
             }
         }
 
-        ctx.SlotMeshCache[slot] = meshes;
+        grass.SlotMeshCache[slot] = meshes;
         return meshes;
     }
 
-    public NodeBuilder ComposeEnvLight(ParsedEnvLightInstance instance, SceneBuilder sceneBuilder)
+    public static NodeBuilder ComposeEnvLight(ExportContext ctx, ParsedEnvLightInstance instance, SceneBuilder sceneBuilder)
     {
         var root = new NodeBuilder($"{instance.Type}_{instance.Id}");
         var lt = instance.Lighting;
@@ -985,8 +940,8 @@ public class InstanceComposer
                 { "HDRIntensity", intensity },
                 { "LightType", name },
             };
-            lightBuilder.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, MaterialComposer.JsonOptions));
-            lightRoot.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, MaterialComposer.JsonOptions));
+            lightBuilder.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, ExportContext.JsonOptions));
+            lightRoot.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, ExportContext.JsonOptions));
             
             sceneBuilder.AddLight(lightBuilder, lightRoot);
             lightRoot.SetLocalTransform(transform.AffineTransform, true);
@@ -996,11 +951,10 @@ public class InstanceComposer
         return root;
     }
     
-    public NodeBuilder? ComposeLight(ParsedLightInstance instance, SceneBuilder scene)
+    public static NodeBuilder? ComposeLight(ExportContext ctx, ParsedLightInstance instance, SceneBuilder scene)
     {
         if (instance.Light.Range <= 0)
         {
-            // Plugin.Logger.LogWarning("Light {LightId} has a range of 0 or less ({Range})", instance.Id, instance.Light.Range);
             return null;
         }
         
@@ -1055,7 +1009,7 @@ public class InstanceComposer
                 };
                 break;
             default:
-                Plugin.Logger.LogWarning("Unsupported light type: {LightType}", light.LightType);
+                ctx.Logger.LogWarning("Unsupported light type: {LightType}", light.LightType);
                 return null;
         }
 
@@ -1086,9 +1040,9 @@ public class InstanceComposer
         }
         
         // doesn't appear to set extras on the light itself
-        lightBuilder.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, MaterialComposer.JsonOptions));
+        lightBuilder.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, ExportContext.JsonOptions));
         
-        root.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, MaterialComposer.JsonOptions));
+        root.Extras = JsonNode.Parse(JsonSerializer.Serialize(extras, ExportContext.JsonOptions));
         
         scene.AddLight(lightBuilder, root);
         root.SetLocalTransform(transform.AffineTransform, true);

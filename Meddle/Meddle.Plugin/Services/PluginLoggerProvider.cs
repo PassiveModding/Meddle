@@ -1,6 +1,7 @@
 ﻿using Dalamud.Interface.ImGuiNotification;
 using Dalamud.IoC;
 using Dalamud.Plugin.Services;
+using Meddle.Plugin.Utils;
 using Microsoft.Extensions.Logging;
 
 namespace Meddle.Plugin.Services;
@@ -121,6 +122,7 @@ public class PluginLogger : ILogger
         Func<TState, Exception?, string> formatter)
     {
         var formattedMessage = formatter(state, exception);
+        ExportLogSession.Write(logLevel, categoryName, formattedMessage, exception);
         var message = $"[{categoryName}] {formattedMessage}";
         switch (logLevel)
         {

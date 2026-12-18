@@ -448,11 +448,13 @@ public partial class LayoutWindow : ITab
                                                 if (!result) return;
                                                 exportTask = Task.Run(() =>
                                                 {
-                                                    var composer = composerFactory.CreateComposer(path,
-                                                                                                  exportConfig,
-                                                                                                  cancelToken.Token);
-                                                    progress = new ProgressWrapper();
-                                                    composer.Compose(filteredInstanceArray, progress);
+                                                    var context = ExportLogSession.DescribeInstances(filteredInstanceArray);
+                                                    ExportLogSession.Run(path, exportConfig, context, cancelToken.Token, () =>
+                                                    {
+                                                        var ctx = composerFactory.CreateContext(path, exportConfig, cancelToken.Token);
+                                                        progress = new ProgressWrapper();
+                                                        InstanceComposeUtil.Compose(ctx, filteredInstanceArray, progress);
+                                                    });
                                                     ExportUtil.OpenExportFolderInExplorer(path, config, cancelToken.Token);
                                                 }, cancelToken.Token);
                                             }, config.ExportDirectory);

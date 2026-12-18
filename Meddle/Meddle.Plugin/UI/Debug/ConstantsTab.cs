@@ -86,7 +86,7 @@ public class ConstantsTab : ITab
             }
         }
 
-        var buf = string.Join("\n", MaterialComposer.FailedConstants);
+        var buf = string.Join("\n", MaterialComposeUtil.FailedConstants);
         ImGui.InputTextMultiline("Failed Constants", ref buf, 100000, new Vector2(0, 0), ImGuiInputTextFlags.ReadOnly);
     }
 }
