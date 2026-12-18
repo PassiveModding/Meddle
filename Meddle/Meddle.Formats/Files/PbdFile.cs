@@ -133,12 +133,13 @@ public class PbdFile
 
         public static DeformMatrix4X4 Identity()
         {
+            // row major 3x4 the file stores, TransformCoordinate reads rows 0 to 2
             var buf = new float[]
             {
-                0, 0, 0, 0, // Translation (vec3 + unused)
-                0, 0, 0, 1, // Rotation (vec4)
-                1, 1, 1, 0,  // Scale (vec3 + unused)
-                0, 0, 0, 1, // Affine
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1,
             };
 
             return new DeformMatrix4X4(buf);
