@@ -50,7 +50,7 @@ public class SklbFile
     public SklbFile(ReadOnlySpan<byte> data)
     {
         rawData = data.ToArray();
-        var reader = new BinaryReader(new MemoryStream(rawData));
+        var reader = new SpanBinaryReader(rawData);
         Header = reader.Read<SklbHeader>();
         if (Header.Magic != SklbMagic)
             throw new InvalidDataException("Invalid sklb magic");
