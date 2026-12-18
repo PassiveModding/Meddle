@@ -31,6 +31,9 @@ public class ShpkFile
     //public byte[] Strings;
     public Shader[] VertexShaders;
     public Shader[] PixelShaders;
+    public Shader[] HullShaders = [];
+    public Shader[] DomainShaders = [];
+    public Shader[] GeometryShaders = [];
     public MaterialParam[] MaterialParams;
     public float[] MaterialParamDefaults;
     public Resource[] Constants;
@@ -94,6 +97,17 @@ public class ShpkFile
         {
             PixelShaders[i] = ReadShader(ref reader, Shader.ShaderType.Pixel);
         }
+
+        // only watercaustics has any (geometry), they follow the pixel shaders in this order
+        HullShaders = new Shader[HullShaderCount ?? 0];
+        DomainShaders = new Shader[DomainShaderCount ?? 0];
+        GeometryShaders = new Shader[GeometryShaderCount ?? 0];
+        for (var i = 0; i < HullShaders.Length; i++)
+            HullShaders[i] = ReadShader(ref reader, Shader.ShaderType.Hull);
+        for (var i = 0; i < DomainShaders.Length; i++)
+            DomainShaders[i] = ReadShader(ref reader, Shader.ShaderType.Domain);
+        for (var i = 0; i < GeometryShaders.Length; i++)
+            GeometryShaders[i] = ReadShader(ref reader, Shader.ShaderType.Geometry);
 
         MaterialParams = reader.Read<MaterialParam>(FileHeader.MaterialParamCount).ToArray();
         if (FileHeader.HasMatParamDefaults != 0)
@@ -288,7 +302,10 @@ public class ShpkFile
         public enum ShaderType
         {
             Vertex,
-            Pixel
+            Pixel,
+            Hull,
+            Domain,
+            Geometry
         }
         
         public struct ShaderDefinition
