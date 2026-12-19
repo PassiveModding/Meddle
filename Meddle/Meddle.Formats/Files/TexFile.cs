@@ -100,9 +100,9 @@ public class TexFile
 
     public TexFile(ReadOnlySpan<byte> data)
     {
-        var reader = new BinaryReader(new MemoryStream(data.ToArray()));
+        var reader = new SpanBinaryReader(data);
         Header = reader.Read<TexHeader>();
-        TextureBuffer = reader.Read<byte>(reader.Remaining()).ToArray();
+        TextureBuffer = reader.Read<byte>(reader.Remaining).ToArray();
     }
 
     public int SliceSize(int mipmapIndex, out int width, out int height)

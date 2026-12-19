@@ -79,8 +79,9 @@ public class MtrlFile
         ShaderValues = reader.Read<uint>(ShaderHeader.ShaderValueListSize / 4).ToArray();
     }
 
+    // 0x45 occurs in byte 1, only the low nibble is the size
     public bool LargeColorTable =>
-        AdditionalData.Length > 1 && AdditionalData[1] == 0x05 && (AdditionalData[0] & 0x30) == 0x30;
+        AdditionalData.Length > 1 && (AdditionalData[1] & 0x0F) == 0x05 && (AdditionalData[0] & 0xF0) == 0x30;
 
     public bool HasTable => AdditionalData.Length > 0 && (AdditionalData[0] & 0x4) != 0;
     public bool HasDyeTable => AdditionalData.Length > 0 && (AdditionalData[0] & 0x8) != 0;

@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using Meddle.Formats.Constants;
@@ -71,11 +71,7 @@ public class ConstantsTab : ITab
                 var hexKey = $"0x{key:X8}";
                 ImGui.Text(hexKey);
                 ImGui.TableNextColumn();
-                if (value is Names.StubName stubName)
-                {
-                    ImGui.Text($"{stubName.Value} (stubName)");
-                }
-                else if (value is Names.Name name)
+                if (value is Names.Name name)
                 {
                     ImGui.Text(name.Value);
                 }

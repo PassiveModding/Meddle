@@ -101,11 +101,11 @@ public class MaterialComposer
             SetProperty(keyMatch != null ? keyMatch.Value : $"0x{category:X8}", 
                         valMatch != null ? valMatch.Value : $"0x{value:X8}");
             
-            if (keyMatch is null or Names.StubName)
+            if (keyMatch is null)
             {
                 FailedConstants.Add($"0x{category:X8}");
             }
-            if (valMatch is null or Names.StubName)
+            if (valMatch is null)
             {
                 FailedConstants.Add($"0x{value:X8}");
             }
